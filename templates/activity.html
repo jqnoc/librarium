@@ -38,16 +38,36 @@
 <div class="activity-two-col" style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-bottom: 2rem;">
     <div class="card">
         <div class="card-body">
-            <h3 style="margin-top: 0; color: var(--lb-deep-orange);" data-i18n="activity.dayOfWeek">Reading by Day of Week</h3>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem;">
+                <h3 style="margin: 0; color: var(--lb-deep-orange);" data-i18n="activity.dayOfWeek">Reading by Day of Week</h3>
+                <div style="display: flex; gap: 0.75rem; font-size: 0.8rem; align-items: center;">
+                    <label style="cursor: pointer; display: flex; align-items: center; gap: 0.35rem;">
+                        <input type="radio" name="weekdayMode" value="pages" checked> <span data-i18n="activity.pages">Pages</span>
+                    </label>
+                    <label style="cursor: pointer; display: flex; align-items: center; gap: 0.35rem;">
+                        <input type="radio" name="weekdayMode" value="time"> <span data-i18n="activity.time">Time</span>
+                    </label>
+                </div>
+            </div>
             <canvas id="weekdayChart" style="max-height: 280px;"></canvas>
         </div>
     </div>
     <div class="card">
         <div class="card-body">
-            <h3 style="margin-top: 0; color: var(--lb-deep-orange);">
-                <span data-i18n="activity.paceTrend">Reading Pace Trend</span>
-                <span style="font-size: 0.8rem; color: var(--lb-text-light);" data-i18n="activity.rollingAvg">(7-day rolling avg)</span>
-            </h3>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem;">
+                <h3 style="margin: 0; color: var(--lb-deep-orange);">
+                    <span data-i18n="activity.paceTrend">Reading Pace Trend</span>
+                    <span style="font-size: 0.8rem; color: var(--lb-text-light);" data-i18n="activity.rollingAvg">(7-day rolling avg)</span>
+                </h3>
+                <div style="display: flex; gap: 0.75rem; font-size: 0.8rem; align-items: center;">
+                    <label style="cursor: pointer; display: flex; align-items: center; gap: 0.35rem;">
+                        <input type="radio" name="paceMode" value="pages" checked> <span data-i18n="activity.pages">Pages</span>
+                    </label>
+                    <label style="cursor: pointer; display: flex; align-items: center; gap: 0.35rem;">
+                        <input type="radio" name="paceMode" value="time"> <span data-i18n="activity.time">Time</span>
+                    </label>
+                </div>
+            </div>
             <canvas id="paceChart" style="max-height: 280px;"></canvas>
         </div>
     </div>
@@ -84,9 +104,29 @@ const allBooks         = {{ all_books | tojson }};
 // ═══════════════════════════════════════════════════════════════════════════
 // State
 // ═══════════════════════════════════════════════════════════════════════════
+const DAILY_MODE_STORAGE_KEY = 'librarium_activity_daily_mode';
+const WEEKDAY_MODE_STORAGE_KEY = 'librarium_activity_weekday_mode';
+const PACE_MODE_STORAGE_KEY = 'librarium_activity_pace_mode';
+
+function loadActivityMode(key) {
+    return localStorage.getItem(key) === 'time' ? 'time' : 'pages';
+}
+
 let currentPeriod = 30;
-let dailyMode = 'pages';
+let dailyMode = loadActivityMode(DAILY_MODE_STORAGE_KEY);
+let weekdayMode = loadActivityMode(WEEKDAY_MODE_STORAGE_KEY);
+let paceMode = loadActivityMode(PACE_MODE_STORAGE_KEY);
 let dailyChart = null, weekdayChart = null, paceChart = null;
+
+function restoreModeInputs(name, mode) {
+    document.querySelectorAll(`input[name="${name}"]`).forEach(radio => {
+        radio.checked = radio.value === mode;
+    });
+}
+
+restoreModeInputs('dailyMode', dailyMode);
+restoreModeInputs('weekdayMode', weekdayMode);
+restoreModeInputs('paceMode', paceMode);
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Helpers
@@ -119,6 +159,19 @@ function formatDuration(seconds) {
     if (h > 0) return h + 'h ' + m + 'm';
     if (m > 0) return m + 'm ' + s + 's';
     return s + 's';
+}
+
+function formatMinutes(minutes) {
+    const totalMinutes = Math.round(minutes);
+    const hours = Math.floor(totalMinutes / 60);
+    const remainder = totalMinutes % 60;
+    return hours > 0 ? hours + 'h ' + remainder + 'm' : remainder + 'm';
+}
+
+function formatMinutesTick(minutes) {
+    const totalMinutes = Math.round(minutes);
+    const hours = Math.floor(totalMinutes / 60);
+    return hours > 0 ? hours + 'h' : totalMinutes + 'm';
 }
 
 function fmtDateNice(s) {
@@ -244,10 +297,7 @@ function createDailyChart(days) {
                     callbacks: {
                         label: function(ctx) {
                             if (isPages) return ctx.parsed.y.toLocaleString() + ' pages';
-                            const mins = ctx.parsed.y;
-                            const h = Math.floor(mins / 60);
-                            const m = mins % 60;
-                            return h > 0 ? h + 'h ' + m + 'm' : m + 'm';
+                            return formatMinutes(ctx.parsed.y);
                         }
                     }
                 }
@@ -258,11 +308,7 @@ function createDailyChart(days) {
                     ticks: {
                         color: '#6B7280',
                         callback: function(val) {
-                            if (!isPages) {
-                                const h = Math.floor(val / 60);
-                                if (h > 0) return h + 'h';
-                                return val + 'm';
-                            }
+                            if (!isPages) return formatMinutesTick(val);
                             return val.toLocaleString();
                         }
                     },
@@ -288,6 +334,7 @@ function createWeekdayChart(days) {
     const today = new Date(); today.setHours(0,0,0,0);
     const dayOccurrences = [0,0,0,0,0,0,0]; // Mon=0 … Sun=6
     const dayTotalPages  = [0,0,0,0,0,0,0];
+    const dayTotalSeconds = [0,0,0,0,0,0,0];
 
     for (let i = 0; i < days; i++) {
         const d = addDays(today, -i);
@@ -295,11 +342,17 @@ function createWeekdayChart(days) {
         const idx = dow === 0 ? 6 : dow - 1;
         dayOccurrences[idx]++;
         const data = dataByDate[dateStr(d)];
-        if (data) dayTotalPages[idx] += data.pages;
+        if (data) {
+            dayTotalPages[idx] += data.pages;
+            dayTotalSeconds[idx] += data.seconds;
+        }
     }
 
-    const avgByDay = dayTotalPages.map((t, i) =>
-        dayOccurrences[i] > 0 ? Math.round(t / dayOccurrences[i]) : 0);
+    const isPages = weekdayMode === 'pages';
+    const totals = isPages ? dayTotalPages : dayTotalSeconds;
+    const divisor = isPages ? 1 : 60;
+    const averages = totals.map((total, i) =>
+        dayOccurrences[i] > 0 ? Math.round(total / dayOccurrences[i] / divisor) : 0);
 
     const ctx = document.getElementById('weekdayChart').getContext('2d');
     if (weekdayChart) weekdayChart.destroy();
@@ -309,8 +362,8 @@ function createWeekdayChart(days) {
         data: {
             labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
             datasets: [{
-                label: 'Avg Pages',
-                data: avgByDay,
+                label: isPages ? 'Avg Pages' : 'Avg Time',
+                data: averages,
                 backgroundColor: cssVar('--lb-chart-bar1'),
                 borderColor: cssVar('--lb-chart-line'),
                 borderWidth: 2,
@@ -331,12 +384,25 @@ function createWeekdayChart(days) {
                     borderColor: cssVar('--lb-chart-tooltip-border'),
                     borderWidth: 1, padding: 12, displayColors: false,
                     callbacks: {
-                        label: function(ctx) { return ctx.parsed.x + ' pages avg'; }
+                        label: function(ctx) {
+                            return isPages
+                                ? ctx.parsed.x.toLocaleString() + ' pages avg'
+                                : formatMinutes(ctx.parsed.x) + ' avg';
+                        }
                     }
                 }
             },
             scales: {
-                x: { beginAtZero: true, ticks: { color: '#6B7280' }, grid: { color: 'rgba(229,231,235,0.5)' } },
+                x: {
+                    beginAtZero: true,
+                    ticks: {
+                        color: '#6B7280',
+                        callback: function(value) {
+                            return isPages ? Number(value).toLocaleString() : formatMinutesTick(value);
+                        }
+                    },
+                    grid: { color: 'rgba(229,231,235,0.5)' }
+                },
                 y: { ticks: { color: '#6B7280' }, grid: { display: false } }
             }
         }
@@ -348,6 +414,7 @@ function createWeekdayChart(days) {
 // ═══════════════════════════════════════════════════════════════════════════
 function createPaceChart(days) {
     const today = new Date(); today.setHours(0,0,0,0);
+    const isPages = paceMode === 'pages';
 
     // Build full range including 6 extra days before the period for the rolling window
     const extended = days + 6;
@@ -355,7 +422,7 @@ function createPaceChart(days) {
     for (let i = extended - 1; i >= 0; i--) {
         const ds = dateStr(addDays(today, -i));
         const data = dataByDate[ds];
-        allDays.push({ date: ds, pages: data ? data.pages : 0 });
+        allDays.push({ date: ds, pages: data ? data.pages : 0, seconds: data ? data.seconds : 0 });
     }
 
     // Compute rolling 7-day average
@@ -364,9 +431,13 @@ function createPaceChart(days) {
     for (let i = 6; i < allDays.length; i++) {
         if (allDays[i].date >= periodStartStr) {
             let sum = 0;
-            for (let j = i - 6; j <= i; j++) sum += allDays[j].pages;
+            for (let j = i - 6; j <= i; j++) {
+                sum += isPages ? allDays[j].pages : allDays[j].seconds;
+            }
             labels.push(allDays[i].date);
-            values.push(Math.round(sum / 7 * 10) / 10);
+            values.push(isPages
+                ? Math.round(sum / 7 * 10) / 10
+                : Math.round(sum / 7 / 60 * 10) / 10);
         }
     }
 
@@ -378,7 +449,7 @@ function createPaceChart(days) {
         data: {
             labels: labels,
             datasets: [{
-                label: '7-Day Avg',
+                label: isPages ? '7-Day Avg Pages' : '7-Day Avg Time',
                 data: values,
                 borderColor: cssVar('--lb-chart-line'),
                 backgroundColor: cssVar('--lb-chart-fill'),
@@ -403,12 +474,25 @@ function createPaceChart(days) {
                     borderColor: cssVar('--lb-chart-tooltip-border'),
                     borderWidth: 1, padding: 12, displayColors: false,
                     callbacks: {
-                        label: function(ctx) { return ctx.parsed.y.toFixed(1) + ' pages/day avg'; }
+                        label: function(ctx) {
+                            return isPages
+                                ? ctx.parsed.y.toFixed(1) + ' pages/day avg'
+                                : formatMinutes(ctx.parsed.y) + ' per day avg';
+                        }
                     }
                 }
             },
             scales: {
-                y: { beginAtZero: true, ticks: { color: '#6B7280' }, grid: { color: 'rgba(229,231,235,0.5)' } },
+                y: {
+                    beginAtZero: true,
+                    ticks: {
+                        color: '#6B7280',
+                        callback: function(value) {
+                            return isPages ? Number(value).toLocaleString() : formatMinutesTick(value);
+                        }
+                    },
+                    grid: { color: 'rgba(229,231,235,0.5)' }
+                },
                 x: {
                     ticks: { color: '#6B7280', maxRotation: 45, maxTicksLimit: days > 60 ? 12 : undefined },
                     grid: { display: false }
@@ -477,7 +561,24 @@ document.querySelectorAll('.period-btn').forEach(btn => {
 document.querySelectorAll('input[name="dailyMode"]').forEach(radio => {
     radio.addEventListener('change', function() {
         dailyMode = this.value;
+        localStorage.setItem(DAILY_MODE_STORAGE_KEY, dailyMode);
         createDailyChart(currentPeriod);
+    });
+});
+
+document.querySelectorAll('input[name="weekdayMode"]').forEach(radio => {
+    radio.addEventListener('change', function() {
+        weekdayMode = this.value;
+        localStorage.setItem(WEEKDAY_MODE_STORAGE_KEY, weekdayMode);
+        createWeekdayChart(currentPeriod);
+    });
+});
+
+document.querySelectorAll('input[name="paceMode"]').forEach(radio => {
+    radio.addEventListener('change', function() {
+        paceMode = this.value;
+        localStorage.setItem(PACE_MODE_STORAGE_KEY, paceMode);
+        createPaceChart(currentPeriod);
     });
 });
 
