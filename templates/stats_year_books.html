@@ -186,6 +186,15 @@
         return `${count.toLocaleString(_getLocale())} ${label}`;
     }
 
+    function _formatAuthors(authors) {
+        const parts = String(authors || '').split(';').map(author => author.trim()).filter(Boolean);
+        if (parts.length <= 1) return parts[0] || '';
+        const translatedConnector = _t('dash.andConnector');
+        const connector = translatedConnector === 'dash.andConnector' ? 'and' : translatedConnector;
+        if (parts.length === 2) return `${parts[0]} ${connector} ${parts[1]}`;
+        return `${parts.slice(0, -1).join(', ')} ${connector} ${parts[parts.length - 1]}`;
+    }
+
     function _inferInfographicHeight(width, columns, bookCount) {
         const count = Math.max(1, bookCount || 1);
         const cols = Math.max(1, Math.min(count, columns || 1));
@@ -292,7 +301,6 @@
         /* ── Header ─────────────────────────────────────────────────────── */
         const yrFS  = Math.round(H * 0.072);
         const lblFS = Math.round(H * 0.029);
-        const stFS  = Math.round(H * 0.021);
 
         ctx.save();
         ctx.textBaseline = 'alphabetic';
@@ -318,6 +326,19 @@
         }
 
         ctx.save();
+        ctx.font = `800 ${yrFS}px system-ui,-apple-system,sans-serif`;
+        const yearWidth = ctx.measureText(String(_YEAR)).width;
+        const statsAvailableWidth = Math.max(0, W - PAD * 2 - yearWidth - GAP);
+        let stFS = Math.max(8, Math.round(Math.min(W, H) * 0.021));
+        const statBadgesWidth = fontSize => {
+            ctx.font = `600 ${fontSize}px system-ui,-apple-system,sans-serif`;
+            const horizontalPadding = Math.round(fontSize * 0.6);
+            return statItems.reduce(
+                (width, st) => width + ctx.measureText(st).width + horizontalPadding * 2,
+                0
+            ) + GAP * (statItems.length - 1);
+        };
+        while (stFS > 8 && statBadgesWidth(stFS) > statsAvailableWidth) stFS--;
         ctx.font = `600 ${stFS}px system-ui,-apple-system,sans-serif`;
         ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
         let bxR = W - PAD;
@@ -461,7 +482,7 @@
             ctx.font = `400 ${autFS}px system-ui,-apple-system,sans-serif`;
             ctx.fillStyle = SUB;
             ctx.fillText(
-                _trunc(ctx, book.author, CELL_W),
+                _trunc(ctx, _formatAuthors(book.author), CELL_W),
                 cx,
                 cy + CVR_H + Math.round(titFS * 1.2) + Math.round(autFS * 1.35)
             );

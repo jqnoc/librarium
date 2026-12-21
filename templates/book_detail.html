@@ -951,7 +951,7 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
                 </div>
                 <div class="reading-session-annotation-field">
                     <label for="readingSessionAnnotationDate" data-i18n="book.annotationDate">Date</label>
-                    <input type="date" id="readingSessionAnnotationDate" name="date" class="form-control">
+                    <input type="text" id="readingSessionAnnotationDate" name="date" class="form-control date-input">
                 </div>
             </div>
             <p id="readingSessionAnnotationError" class="reading-session-annotation-error" role="alert" aria-live="polite"></p>
@@ -1288,7 +1288,7 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
             form.action = form.dataset.editActionPrefix + state.latestAnnotation.id + '/edit';
             text.value = state.latestAnnotation.text || '';
             page.value = state.latestAnnotation.page || '';
-            annotationDate.value = state.latestAnnotation.date || '';
+            setDatePickerValue(annotationDate, state.latestAnnotation.date);
             label.dataset.i18n = 'book.readingSessionEditingLastAnnotation';
             label.textContent = translate('book.readingSessionEditingLastAnnotation', 'Editing the last saved annotation');
             modeButton.dataset.i18n = 'book.readingSessionNewAnnotation';
@@ -1297,13 +1297,21 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
             form.action = form.dataset.addAction;
             text.value = '### ';
             page.value = '';
-            annotationDate.value = '';
+            setDatePickerValue(annotationDate, '');
             label.dataset.i18n = 'book.readingSessionWritingNewAnnotation';
             label.textContent = translate('book.readingSessionWritingNewAnnotation', 'Writing a new annotation');
             modeButton.dataset.i18n = 'book.readingSessionEditLastAnnotation';
             modeButton.textContent = translate('book.readingSessionEditLastAnnotation', 'Edit Last Annotation');
         }
         modeButton.style.display = state.latestAnnotation ? '' : 'none';
+    }
+
+    function setDatePickerValue(input, value) {
+        if (input._flatpickr) {
+            input._flatpickr.setDate(value || null, false);
+        } else {
+            input.value = value || '';
+        }
     }
 
     function updateElapsed() {
@@ -2423,7 +2431,7 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
             </div>
             <div class="form-group">
                 <label for="expected-finish-date" data-i18n="book.expectedFinishDate">Expected Finish Date</label>
-                <input id="expected-finish-date" type="date" name="expected_finish_date" value="{{ expected_finish_date }}" min="{{ today_iso }}" class="form-control">
+                <input id="expected-finish-date" type="text" name="expected_finish_date" value="{{ expected_finish_date }}" data-min-date="{{ today_iso }}" class="form-control date-input">
             </div>
             <div class="finish-plan-actions">
                 <button type="submit" class="btn btn-primary" data-i18n="book.saveFinishPlan">Save Plan</button>
@@ -3013,7 +3021,7 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
                 <textarea id="edit-annotation-{{ annotation.id }}" name="text" rows="3" required>{{ annotation.text }}</textarea>
                 <label class="annotation-edit-field" for="edit-annotation-date-{{ annotation.id }}">
                     <span data-i18n="book.annotationDate">Date</span>
-                    <input type="date" id="edit-annotation-date-{{ annotation.id }}" name="date" value="{{ annotation.get('date') or '' }}">
+                    <input type="text" id="edit-annotation-date-{{ annotation.id }}" name="date" value="{{ annotation.get('date') or '' }}" class="date-input">
                 </label>
                 <label class="annotation-edit-field" for="edit-annotation-page-{{ annotation.id }}">
                     <span data-i18n="book.pagePlaceholder">Page</span>
@@ -3038,7 +3046,7 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
         <div class="annotation-add-row">
             <label class="annotation-add-field" for="add-annotation-date">
                 <span data-i18n="book.annotationDate">Date</span>
-                <input type="date" id="add-annotation-date" name="date">
+                <input type="text" id="add-annotation-date" name="date" class="date-input">
             </label>
             <label class="annotation-add-field" for="add-annotation-page">
                 <span data-i18n="book.pagePlaceholder">Page</span>
@@ -3233,7 +3241,7 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
                 <td class="session-pace-bar-cell">
                     {% if not is_pct_format and s.pace_pages_per_hour > 0 %}
                     <div class="session-pace-bar" aria-hidden="true">
-                        <span class="session-pace-bar-fill" style="width: {{ "%.1f" | format(s.pace_bar_percent) }}%; --session-pace-color-score: {{ "%.1f" | format(s.pace_color_percent) }};"></span>
+                        <span class="session-pace-bar-fill" style="width: {{ "%.1f" | format(s.pace_bar_percent) }}%; --session-pace-color: {{ s.pace_color }};"></span>
                         <span class="session-pace-average-marker"></span>
                     </div>
                     {% endif %}
@@ -3658,11 +3666,24 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
 <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
 <script src="{{ url_for('static', filename='book_form.js') }}"></script>
 <script>
-flatpickr('.date-input', {
-    dateFormat: 'Y-m-d',
-    altInput: true,
-    altFormat: 'd/m/Y',
-    allowInput: true
+document.querySelectorAll('.date-input').forEach(function (input) {
+    var labels = Array.from(input.labels || []);
+    var options = {
+        dateFormat: 'Y-m-d',
+        altInput: true,
+        altFormat: 'd/m/Y',
+        allowInput: true,
+        disableMobile: true,
+        locale: { firstDayOfWeek: 1 }
+    };
+    if (input.dataset.minDate) options.minDate = input.dataset.minDate;
+    var picker = flatpickr(input, options);
+    if (picker.altInput && input.id) {
+        picker.altInput.id = input.id + '-display';
+        labels.forEach(function (label) {
+            label.htmlFor = picker.altInput.id;
+        });
+    }
 });
 
 function toggleEdit(idx) {
@@ -3682,6 +3703,9 @@ function toggleEdit(idx) {
     var summaryStorageKey = 'librarium.bookDetailSummarizeSessionsByDay.' + bookId;
     var averagePace = Number(table.dataset.averagePace) || 0;
     var isPctFormat = table.dataset.isPctFormat === 'true';
+    var paceColorMinRgb = {{ session_pace_min_rgb | tojson }};
+    var paceColorAverageRgb = {{ session_pace_average_rgb | tojson }};
+    var paceColorMaxRgb = {{ session_pace_max_rgb | tojson }};
     var sessionRows = Array.prototype.slice.call(body.querySelectorAll('.session-data-row'));
     var originalNodes = Array.prototype.slice.call(body.children);
     var groups = [];
@@ -3785,9 +3809,62 @@ function toggleEdit(idx) {
         };
     }
 
-    function getPaceColorScore(pace, bounds) {
-        if (!(pace > 0) || bounds.max <= bounds.min) return 50;
-        return Math.max(0, Math.min(100, (pace - bounds.min) / (bounds.max - bounds.min) * 100));
+    function srgbToLinear(value) {
+        value /= 255;
+        return value <= 0.04045
+            ? value / 12.92
+            : Math.pow((value + 0.055) / 1.055, 2.4);
+    }
+
+    function linearToSrgb(value) {
+        value = Math.max(0, Math.min(value, 1));
+        var channel = value <= 0.0031308
+            ? value * 12.92
+            : 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
+        return Math.round(channel * 255);
+    }
+
+    function rgbString(channels) {
+        return 'rgb(' + channels.join(' ') + ')';
+    }
+
+    function lerpLinearRgb(start, end, fraction) {
+        fraction = Math.max(0, Math.min(fraction, 1));
+        return rgbString(start.map(function (startValue, index) {
+            var endValue = end[index];
+            return linearToSrgb(
+                srgbToLinear(startValue)
+                + fraction * (srgbToLinear(endValue) - srgbToLinear(startValue))
+            );
+        }));
+    }
+
+    function getPaceColor(pace, bounds) {
+        if (!(pace > 0) || !(averagePace > 0) || bounds.max <= bounds.min) {
+            return rgbString(paceColorAverageRgb);
+        }
+        if (pace === averagePace) return rgbString(paceColorAverageRgb);
+        if (pace <= bounds.min) return rgbString(paceColorMinRgb);
+        if (pace >= bounds.max) return rgbString(paceColorMaxRgb);
+        if (bounds.min < averagePace && averagePace < bounds.max) {
+            if (pace < averagePace) {
+                return lerpLinearRgb(
+                    paceColorMinRgb,
+                    paceColorAverageRgb,
+                    (pace - bounds.min) / (averagePace - bounds.min)
+                );
+            }
+            return lerpLinearRgb(
+                paceColorAverageRgb,
+                paceColorMaxRgb,
+                (pace - averagePace) / (bounds.max - averagePace)
+            );
+        }
+        return lerpLinearRgb(
+            paceColorMinRgb,
+            paceColorMaxRgb,
+            (pace - bounds.min) / (bounds.max - bounds.min)
+        );
     }
 
     var summaryPaceBounds = getPaceBounds(groups.map(getGroupPace));
@@ -3847,7 +3924,7 @@ function toggleEdit(idx) {
             var fill = document.createElement('span');
             fill.className = 'session-pace-bar-fill';
             fill.style.width = Math.min(pace / (averagePace * 2) * 100, 100).toFixed(1) + '%';
-            fill.style.setProperty('--session-pace-color-score', getPaceColorScore(pace, summaryPaceBounds).toFixed(1));
+            fill.style.setProperty('--session-pace-color', getPaceColor(pace, summaryPaceBounds));
             var marker = document.createElement('span');
             marker.className = 'session-pace-average-marker';
             bar.appendChild(fill);

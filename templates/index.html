@@ -105,10 +105,7 @@ function updateSort() {
     }
     const showReadings = showReadingsCb.checked ? '1' : '0';
 
-    let url = `/library?sort1=${sort1}&status_filter=${statusFilter}&show_editions=${showEditions}&show_readings=${showReadings}`;
-    if (sort2) {
-        url += `&sort2=${sort2}`;
-    }
+    let url = `/library?sort1=${encodeURIComponent(sort1)}&sort2=${encodeURIComponent(sort2)}&status_filter=${encodeURIComponent(statusFilter)}&show_editions=${showEditions}&show_readings=${showReadings}`;
     const urlParams = new URLSearchParams(window.location.search);
     ['tag', 'genre', 'subgenre', 'form', 'theme', 'setting', 'historical_period', 'subject', 'audience', 'missing_taxonomy'].forEach(function(param) {
         const value = urlParams.get(param);
@@ -141,7 +138,11 @@ document.addEventListener('click', function(e) {
     var searchInput = document.getElementById('librarySearch');
     if (!searchInput) return;
     var debounceTimer;
+    var savedSearch = localStorage.getItem('librarium_library_search');
+    if (savedSearch !== null) searchInput.value = savedSearch;
+
     searchInput.addEventListener('input', function() {
+        localStorage.setItem('librarium_library_search', searchInput.value);
         clearTimeout(debounceTimer);
         debounceTimer = setTimeout(filterLibrary, 150);
     });
@@ -166,6 +167,7 @@ document.addEventListener('click', function(e) {
             el.style.display = matches(el) ? '' : 'none';
         });
     }
+    window.addEventListener('DOMContentLoaded', filterLibrary);
 
     // Focus library search when user presses Ctrl/Cmd+F and no editable is focused
     document.addEventListener('keydown', function(e) {

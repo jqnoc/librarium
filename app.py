@@ -83,6 +83,10 @@ DB_PATH = DATA_DIR / "librarium.db"
 
 APP_VERSION = "2.2.0-beta"
 
+SESSION_PACE_MIN_RGB = (239, 102, 97)
+SESSION_PACE_AVERAGE_RGB = (255, 188, 66)
+SESSION_PACE_MAX_RGB = (0, 182, 103)
+
 FINISH_PLAN_MODE_DAILY = "daily"
 FINISH_PLAN_MODE_WEEKLY = "weekly"
 FINISH_PLAN_MODES = (FINISH_PLAN_MODE_DAILY, FINISH_PLAN_MODE_WEEKLY)
@@ -3928,6 +3932,67 @@ def _format_duration(seconds: int) -> str:
         return f"{secs}s"
 
 
+def _srgb_to_linear(value: int) -> float:
+    channel = value / 255.0
+    return channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+
+
+def _linear_to_srgb(value: float) -> int:
+    value = max(0.0, min(value, 1.0))
+    channel = 12.92 * value if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055
+    return round(channel * 255)
+
+
+def _lerp_linear_rgb(
+    start: tuple[int, int, int],
+    end: tuple[int, int, int],
+    fraction: float,
+) -> str:
+    fraction = max(0.0, min(fraction, 1.0))
+    channels = tuple(
+        _linear_to_srgb(
+            _srgb_to_linear(start_value)
+            + fraction * (_srgb_to_linear(end_value) - _srgb_to_linear(start_value))
+        )
+        for start_value, end_value in zip(start, end)
+    )
+    return f"rgb({channels[0]} {channels[1]} {channels[2]})"
+
+
+def _pace_color_from_pace(
+    pace: float,
+    min_pace: float,
+    average_pace: float,
+    max_pace: float,
+) -> str:
+    """Return a red-orange-green linear-light RGB color for a pace."""
+    if not pace > 0 or not average_pace > 0 or max_pace <= min_pace:
+        return _lerp_linear_rgb(SESSION_PACE_AVERAGE_RGB, SESSION_PACE_AVERAGE_RGB, 0.0)
+    if pace == average_pace:
+        return _lerp_linear_rgb(SESSION_PACE_AVERAGE_RGB, SESSION_PACE_AVERAGE_RGB, 0.0)
+    if pace <= min_pace:
+        return _lerp_linear_rgb(SESSION_PACE_MIN_RGB, SESSION_PACE_MIN_RGB, 0.0)
+    if pace >= max_pace:
+        return _lerp_linear_rgb(SESSION_PACE_MAX_RGB, SESSION_PACE_MAX_RGB, 0.0)
+    if min_pace < average_pace < max_pace:
+        if pace < average_pace:
+            return _lerp_linear_rgb(
+                SESSION_PACE_MIN_RGB,
+                SESSION_PACE_AVERAGE_RGB,
+                (pace - min_pace) / (average_pace - min_pace),
+            )
+        return _lerp_linear_rgb(
+            SESSION_PACE_AVERAGE_RGB,
+            SESSION_PACE_MAX_RGB,
+            (pace - average_pace) / (max_pace - average_pace),
+        )
+    return _lerp_linear_rgb(
+        SESSION_PACE_MIN_RGB,
+        SESSION_PACE_MAX_RGB,
+        (pace - min_pace) / (max_pace - min_pace),
+    )
+
+
 def _format_duration_minutes(seconds: int) -> str:
     """Convert seconds to human-readable hours and minutes."""
     total_minutes = max(0, seconds) // 60
@@ -5668,7 +5733,8 @@ def index():
     lf_b, lp_b = _lib_filter(lib_ids, "b.library_id")
     # Use query params if present, otherwise fall back to cookie, then default
     sort1 = request.args.get("sort1") or request.cookies.get("librarium_sort1", "status")
-    sort2 = request.args.get("sort2") or request.cookies.get("librarium_sort2", "last_session")
+    sort2_param = request.args.get("sort2")
+    sort2 = sort2_param if sort2_param is not None else request.cookies.get("librarium_sort2", "last_session")
     status_filter = request.args.get("status_filter") or request.cookies.get("librarium_status_filter", "all")
     show_editions = request.args.get("show_editions") or request.cookies.get("librarium_show_editions", "0")
     show_readings = request.args.get("show_readings") or request.cookies.get("librarium_show_readings", "0")
@@ -8503,21 +8569,25 @@ def book_detail(book_id: str):
     ]
     min_session_pace = min(paced_session_values) if paced_session_values else 0.0
     max_session_pace = max(paced_session_values) if paced_session_values else 0.0
-    session_pace_range = max_session_pace - min_session_pace
     for session in cur_sessions:
         session_pace = session["pace_pages_per_hour"]
         if session_pace > 0 and avg_pages_per_hour > 0:
             session["pace_difference_pct"] = (session_pace - avg_pages_per_hour) / avg_pages_per_hour * 100
             session["pace_bar_percent"] = min(session_pace / (avg_pages_per_hour * 2) * 100, 100)
-            session["pace_color_percent"] = (
-                50.0
-                if session_pace_range <= 0
-                else (session_pace - min_session_pace) / session_pace_range * 100
+            session["pace_color"] = _pace_color_from_pace(
+                session_pace,
+                min_session_pace,
+                avg_pages_per_hour,
+                max_session_pace,
             )
         else:
             session["pace_difference_pct"] = None
             session["pace_bar_percent"] = 0
-            session["pace_color_percent"] = 50.0
+            session["pace_color"] = _lerp_linear_rgb(
+                SESSION_PACE_AVERAGE_RGB,
+                SESSION_PACE_AVERAGE_RGB,
+                0.0,
+            )
 
     status = info.get("status", "")
     progress_pct = 0.0
@@ -8918,6 +8988,9 @@ def book_detail(book_id: str):
         current_reading_number=current_reading["reading_number"],
         reading_num_map=reading_num_map,
         has_multiple_readings=len(readings_data) > 1,
+        session_pace_min_rgb=SESSION_PACE_MIN_RGB,
+        session_pace_average_rgb=SESSION_PACE_AVERAGE_RGB,
+        session_pace_max_rgb=SESSION_PACE_MAX_RGB,
         book_gantt=book_gantt_data,
         series_list_book=series_list_book,
         chapters=chapters,
