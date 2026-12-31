@@ -8373,6 +8373,9 @@ def book_detail(book_id: str):
     book_fmt = info.get("format", "paper") or "paper"
     is_pct_format = book_fmt in ("audiobook", "ebook")
     starting_page = info.get("starting_page", 0) or 0
+    total_book_pages = info.get("pages", 0) or 0
+    effective_pages = total_book_pages - starting_page if starting_page > 0 else total_book_pages
+    audiobook_total_seconds = info.get("total_time_seconds", 0) or 0
     all_sessions_data = []
     fallback_pages_by_reading: dict[int | None, int] = {}
     for sr in sessions_rows:
@@ -8395,6 +8398,26 @@ def book_detail(book_id: str):
             "start_page": session_start_page,
             "end_page": session_end_page,
         })
+
+    session_progress_totals: dict[int | None, int] = {}
+    if book_fmt == "audiobook":
+        for session in all_sessions_data:
+            reading_id = session["reading_id"]
+            cumulative_seconds = session_progress_totals.get(reading_id, 0) + (session["duration_seconds"] or 0)
+            session_progress_totals[reading_id] = cumulative_seconds
+            session["progress_pct"] = (
+                min(cumulative_seconds / audiobook_total_seconds * 100, 100.0)
+                if audiobook_total_seconds > 0 else None
+            )
+    elif not is_pct_format:
+        for session in all_sessions_data:
+            reading_id = session["reading_id"]
+            cumulative_pages = session_progress_totals.get(reading_id, 0) + (session["pages"] or 0)
+            session_progress_totals[reading_id] = cumulative_pages
+            session["progress_pct"] = (
+                min(cumulative_pages / effective_pages * 100, 100.0)
+                if effective_pages > 0 else None
+            )
 
     # ── Load ALL periods (with reading_id) ──
     periods_rows = db.execute(
@@ -8504,9 +8527,6 @@ def book_detail(book_id: str):
         period_pages = sum(p["pages"] for p in cur_periods)
         total_pages = tracked_pages + period_pages
         total_seconds = tracked_seconds + period_seconds
-
-    total_book_pages = info.get("pages", 0) or 0
-    effective_pages = total_book_pages - starting_page if starting_page > 0 else total_book_pages
 
     # Default date for "Add Session" form: last session date from current reading
     last_session_row = db.execute(
@@ -10443,7 +10463,12 @@ def add_session(book_id: str):
 
     dur_seconds = hours_val * 3600 + minutes_val * 60 + seconds_val
 
-    if book_fmt in ("audiobook", "ebook"):
+    if book_fmt == "audiobook":
+        db.execute(
+            "INSERT INTO sessions (book_id, date, pages, duration_seconds, reading_id) VALUES (?,?,0,?,?)",
+            (book_id, date, dur_seconds, reading_id),
+        )
+    elif book_fmt == "ebook":
         try:
             pct_val = float(request.form.get("progress_pct", "0").strip() or 0)
         except ValueError:
@@ -10489,7 +10514,12 @@ def edit_session(book_id: str, idx: int):
 
     dur_seconds = hours_val * 3600 + minutes_val * 60 + seconds_val
 
-    if book_fmt in ("audiobook", "ebook"):
+    if book_fmt == "audiobook":
+        db.execute(
+            "UPDATE sessions SET date=?, pages=0, duration_seconds=?, progress_pct=NULL WHERE id=?",
+            (date, dur_seconds, idx),
+        )
+    elif book_fmt == "ebook":
         try:
             pct_val = float(request.form.get("progress_pct", "0").strip() or 0)
         except ValueError:

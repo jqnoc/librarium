@@ -3216,6 +3216,7 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
                 <th>#</th>
                 <th class="session-date-heading" data-i18n="book.colDate">Date</th>
                 <th>{% if is_pct_format %}<span data-i18n="book.colProgress">Progress</span>{% else %}<span data-i18n="book.colPages">Pages</span>{% endif %}</th>
+                {% if not is_pct_format %}<th><span data-i18n="book.colProgress">Progress</span></th>{% endif %}
                 <th data-i18n="book.colDuration">Duration</th>
                 <th data-i18n="book.colPace">Pace</th>
                 <th class="session-pace-bar-heading" scope="col"></th>
@@ -3226,10 +3227,11 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
             {% for s in sessions %}
             <tr class="session-data-row" id="session-row-{{ s.id }}" data-session-date="{{ s.date or '' }}"
                 data-session-index="{{ loop.index }}" data-session-pages="{{ s.pages or 0 }}"
-                data-session-progress="{{ s.progress_pct or 0 }}" data-session-duration="{{ s.duration_seconds or 0 }}">
+                data-session-progress="{{ s.progress_pct if s.progress_pct is not none else '' }}" data-session-duration="{{ s.duration_seconds or 0 }}">
                 <td>{{ loop.index }}</td>
                 <td class="session-date-cell">{{ s.date | display_date }}</td>
-                <td class="session-pages-cell">{% if is_pct_format %}{{ "%.1f" | format(s.progress_pct or 0) }}%{% else %}{{ s.pages }}{% endif %}</td>
+                <td class="session-pages-cell">{% if is_pct_format %}{% if s.progress_pct is not none %}{{ "%.1f" | format(s.progress_pct) }}%{% else %}—{% endif %}{% else %}{{ s.pages }}{% endif %}</td>
+                {% if not is_pct_format %}<td class="session-pages-cell session-progress-cell">{% if s.progress_pct is not none %}{{ "%.1f" | format(s.progress_pct) }}%{% else %}—{% endif %}</td>{% endif %}
                 <td class="session-duration-cell">{{ s.duration_display or (s.duration_seconds ~ ' sec') }}</td>
                 <td>
                     {% if not is_pct_format and s.pace_pages_per_hour > 0 %}
@@ -3255,14 +3257,14 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
                 </td>
             </tr>
             <tr class="session-edit-row" id="session-edit-{{ s.id }}">
-                <td colspan="7">
+                <td colspan="{{ 7 if is_pct_format else 8 }}">
                     <form method="POST" action="{{ url_for('edit_session', book_id=book_id, idx=s.id) }}" class="inline-form">
                         <label>Date</label>
                         <input type="text" name="date" value="{{ s.date }}" class="date-input" required>
-                        {% if is_pct_format %}
+                        {% if is_pct_format and info.get('format') != 'audiobook' %}
                         <label data-i18n="form.progressPct">Progress (%)</label>
                         <input type="number" name="progress_pct" value="{{ "%.1f" | format(s.progress_pct or 0) }}" min="0" max="100" step="0.1" required>
-                        {% else %}
+                        {% elif not is_pct_format %}
                         <label>Pages</label>
                         <input type="number" name="pages" value="{{ s.pages }}" min="1" required>
                         {% endif %}
@@ -3295,12 +3297,12 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
             <label data-i18n="form.date">Date</label>
             <input type="text" name="date" class="form-control date-input" value="{{ last_date }}" required>
         </div>
-        {% if is_pct_format %}
+        {% if is_pct_format and info.get('format') != 'audiobook' %}
         <div class="form-group">
             <label data-i18n="form.progressPct">Progress (%)</label>
             <input type="number" name="progress_pct" class="form-control" min="0" max="100" step="0.1" required style="width:80px;">
         </div>
-        {% else %}
+        {% elif not is_pct_format %}
         <div class="form-group">
             <label data-i18n="form.pages">Pages</label>
             <input type="number" name="pages" class="form-control" min="1" required style="width:80px;">
@@ -3722,7 +3724,8 @@ function toggleEdit(idx) {
                 firstIndex: sessionIndex,
                 lastIndex: sessionIndex,
                 totalPages: 0,
-                maxProgress: 0,
+                maxProgress: null,
+                hasProgress: false,
                 totalDuration: 0
             };
             groupsByDate[key] = group;
@@ -3732,7 +3735,15 @@ function toggleEdit(idx) {
         group.firstIndex = Math.min(group.firstIndex, sessionIndex);
         group.lastIndex = Math.max(group.lastIndex, sessionIndex);
         group.totalPages += Number(row.dataset.sessionPages) || 0;
-        group.maxProgress = Math.max(group.maxProgress, Number(row.dataset.sessionProgress) || 0);
+        if (row.dataset.sessionProgress !== '') {
+            var sessionProgress = Number(row.dataset.sessionProgress);
+            if (!Number.isNaN(sessionProgress)) {
+                group.maxProgress = group.maxProgress === null
+                    ? sessionProgress
+                    : Math.max(group.maxProgress, sessionProgress);
+                group.hasProgress = true;
+            }
+        }
         group.totalDuration += Number(row.dataset.sessionDuration) || 0;
     });
 
@@ -3775,7 +3786,7 @@ function toggleEdit(idx) {
         groupRow.dataset.sessionDay = group.key;
 
         var cell = document.createElement('td');
-        cell.colSpan = 7;
+        cell.colSpan = table.tHead.rows[0].cells.length;
         var label = document.createElement('span');
         label.className = 'session-day-group-label';
         appendDateContent(label, group);
@@ -3889,10 +3900,13 @@ function toggleEdit(idx) {
             summaryRow.appendChild(dateCell);
         }
 
-        var progressOrPages = isPctFormat
-            ? group.maxProgress.toFixed(1) + '%'
-            : String(Math.round(group.totalPages));
-        appendTextCell(summaryRow, progressOrPages, 'session-pages-cell');
+        var progressValue = group.hasProgress ? group.maxProgress.toFixed(1) + '%' : '\u2014';
+        if (isPctFormat) {
+            appendTextCell(summaryRow, progressValue, 'session-pages-cell');
+        } else {
+            appendTextCell(summaryRow, String(Math.round(group.totalPages)), 'session-pages-cell');
+            appendTextCell(summaryRow, progressValue, 'session-pages-cell session-progress-cell');
+        }
         appendTextCell(summaryRow, formatDuration(group.totalDuration), 'session-duration-cell');
 
         var pace = getGroupPace(group);
