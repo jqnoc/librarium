@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add an Ending Satisfaction rating dimension under Story & Plot to record how satisfying, fitting, earned, and effective a book's conclusion is
 
 ### Changed
-- Let Activity charts and the Dashboard Reading Heatmap switch between Pages and Time, persist each selection across sessions, and scale heatmap intensity continuously with actual values
+- Let Activity charts and the Dashboard Reading Heatmap switch between Pages and Time, persist each selection across sessions, and scale cell colors from pale blue to deep navy relative to the 52-week maximum
 - Make all interactive date pickers start weeks on Monday using the existing Flatpickr calendar
 - Make AppData the sole storage location for databases, full-size images, and backups, and remove Dropbox authentication and synchronization
 - Let character biographies flow beside desktop portraits and return to full width below them, while stacking portraits cleanly on narrow screens
