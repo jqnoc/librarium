@@ -29,15 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add an Index taxonomy audit with category clouds, CSV export, alphabetized values, and Library Health links
 - Add a persistent dark-mode toggle for the global header
 - Add a UTF-8 Markdown download for each book's annotations, sorted by page while preserving Markdown headings inside each annotation and rendering horizontal-rule separators correctly
-- Add book character annotations with Name, Description, Biography, optional 4:5 Portraits, required Importance, multi-select Role fields, inline unlabeled translated colored badges, responsive summary card grids with protected name rows, full-width bubble rows, and description rows, right-aligned portrait thumbnails with flowing description text, and biography detail modals with larger right-aligned portraits and blurred backgrounds, consistent annotation form styling, Book Details CRUD controls, manual drag-and-drop ordering, Reading Session creation/editing from a character selector inside the dialog, and position preservation after inline edits
+- Add book character annotations with Name, Description, Biography, multiple optional 4:5 portraits with per-portrait captions and a starred card portrait, required Importance, multi-select Role fields, inline unlabeled translated colored badges, responsive summary card grids with protected name rows, full-width bubble rows, and description rows, right-aligned portrait thumbnails with flowing description text, caption-bubble detail galleries with previous/next navigation, portrait management during Book Details and Reading Session create/edit flows, consistent annotation form styling, manual drag-and-drop ordering, position preservation after inline edits, and restoration of character data and full-resolution portraits when undoing book deletion
 - Add taxonomy guidance for character Importance, expanded multi-select Roles including Investigator, Victim, Suspect, and Confidant, one-line Descriptions, and whole-book Biographies sized to the character's significance
 - Add an Ending Satisfaction rating dimension under Story & Plot to record how satisfying, fitting, earned, and effective a book's conclusion is
 
 ### Changed
-- Let Activity charts and the Dashboard Reading Heatmap switch between Pages and Time, persist each selection across sessions, and scale cell colors from pale blue to deep navy relative to the 52-week maximum
+- Let Activity charts and the Dashboard Reading Heatmap switch between Pages and Time, persist each selection across sessions, and scale a theme-matched heatmap color gradient with a nonlinear curve relative to the 52-week maximum
 - Make all interactive date pickers start weeks on Monday using the existing Flatpickr calendar
 - Make AppData the sole storage location for databases, full-size images, and backups, and remove Dropbox authentication and synchronization
-- Let character biographies flow beside desktop portraits and return to full width below them, while stacking portraits cleanly on narrow screens
+- Widen character detail dialogs by 70% and further enlarge detail-modal portraits while preserving biography flow and responsive stacking
 - Remove the redundant close icon from Character detail modals while retaining backdrop and Escape dismissal
 - Match Character edit dialog controls to the shared form styling and tighten its field spacing
 - Organize Book Details into persistent accessible peer tabs ordered Readings, Rating, Classification, Similar Works, Characters, Annotations, Quotes, Words, and Editions while keeping the hero and summary visible

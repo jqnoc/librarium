@@ -30,6 +30,39 @@
 </div>
 {% endmacro %}
 
+{% macro character_portrait_manager(manager_id, portraits) %}
+<div class="character-portrait-manager" data-manager-id="{{ manager_id }}" data-character-portrait-manager>
+    <input type="hidden" name="portrait_manager" value="1">
+    <div class="character-portrait-manager-list" data-existing-portrait-list>
+        {% for portrait in portraits %}
+        <div class="character-portrait-manager-item" data-existing-portrait>
+            <img src="{{ portrait.thumbnail_url }}" alt="">
+            <div class="character-portrait-manager-fields">
+                <label for="{{ manager_id }}-caption-{{ portrait.id }}" data-i18n="book.characterPortraitCaption">Portrait caption</label>
+                <textarea id="{{ manager_id }}-caption-{{ portrait.id }}" name="portrait_description_{{ portrait.id }}" rows="2"
+                          placeholder="Place, location — circa year" data-i18n-placeholder="book.characterPortraitCaptionPlaceholder">{{ portrait.caption }}</textarea>
+                <div class="character-portrait-manager-controls">
+                    <label class="character-portrait-primary" title="Use on character card" data-i18n-title="book.characterPortraitCard">
+                        <input type="radio" name="primary_portrait" value="existing-{{ portrait.id }}"{% if portrait.is_primary %} checked{% endif %}>
+                        <span class="character-portrait-star" aria-hidden="true">&#9733;</span>
+                        <span data-i18n="book.characterPortraitCard">Use on character card</span>
+                    </label>
+                    <label class="character-portrait-remove">
+                        <input type="checkbox" name="remove_portraits" value="{{ portrait.id }}" data-remove-character-portrait>
+                        <span data-i18n="book.characterRemovePortrait">Remove portrait</span>
+                    </label>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    <label for="{{ manager_id }}-files" data-i18n="book.characterPortraitAdd">Add portraits</label>
+    <input type="file" id="{{ manager_id }}-files" name="portraits" class="form-control" accept="image/*" multiple data-character-portrait-files>
+    <div class="character-portrait-manager-list" data-new-portrait-list></div>
+    <span class="character-portrait-hint" data-i18n="book.characterPortraitManagerHint">Choose 4:5 images, add a caption to each, and star the portrait for the character card.</span>
+</div>
+{% endmacro %}
+
 {% block title %}{{ info.get('name', 'Book') }}{% if info.get('subtitle') %} – {{ info.get('subtitle') }}{% endif %} – Librarium{% endblock %}
 
 {% block content %}
@@ -1010,9 +1043,7 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
                           placeholder="Biography" data-i18n-placeholder="book.characterBiographyPlaceholder"></textarea>
             </div>
             <div class="reading-session-annotation-field reading-session-character-field">
-                <label for="readingSessionCharacterPortrait" data-i18n="book.characterPortrait">Portrait</label>
-                <input type="file" id="readingSessionCharacterPortrait" name="portrait" class="form-control" accept="image/*">
-                <span class="character-portrait-hint" data-i18n="book.characterPortraitHint">Use a 4:5 image.</span>
+                {{ character_portrait_manager('reading-session-character-portraits', []) }}
             </div>
             <p id="readingSessionCharacterError" class="reading-session-annotation-error" role="alert" aria-live="polite"></p>
             <div class="reading-session-annotation-actions">
@@ -1052,6 +1083,20 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
         characters: Array.isArray(initialCharacters) ? initialCharacters : [],
         characterMode: 'new',
     };
+
+    document.addEventListener('librarium:character-primary-portrait-updated', function (event) {
+        var detail = event.detail || {};
+        state.characters = state.characters.map(function (character) {
+            if (String(character.id) !== String(detail.characterId)) return character;
+            character.portrait_hash = detail.portraitHash || '';
+            character.has_portrait = true;
+            character.portraits = (character.portraits || []).map(function (portrait) {
+                portrait.is_primary = String(portrait.id) === String(detail.portraitId);
+                return portrait;
+            });
+            return character;
+        });
+    });
 
     function translate(key, fallback) {
         var i18n = window.librariumI18n;
@@ -1259,8 +1304,13 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
         setCharacterRoleSelection(form, character ? character.roles : ['Other']);
         getElement('readingSessionCharacterDescription').value = character ? (character.description || '') : '';
         getElement('readingSessionCharacterBiography').value = character ? (character.biography || '') : '';
-        var portraitInput = getElement('readingSessionCharacterPortrait');
-        if (portraitInput) portraitInput.value = '';
+        var portraitManager = form.querySelector('[data-character-portrait-manager]');
+        if (portraitManager && typeof window.renderCharacterPortraitManager === 'function') {
+            window.renderCharacterPortraitManager(
+                portraitManager,
+                character ? character.portraits : []
+            );
+        }
         var title = getElement('reading-session-character-title');
         if (title) {
             title.dataset.i18n = character ? 'book.readingSessionEditCharacter' : 'book.readingSessionNewCharacter';
@@ -2612,7 +2662,7 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
             <div class="annotation-character-description">
                 {% if character.has_portrait %}
                 <div class="annotation-character-portrait" aria-hidden="true">
-                    <img src="{{ url_for('character_portrait_thumb', character_id=character.id, v=character.portrait_hash) }}" alt="">
+                    <img data-character-card-portrait src="{{ url_for('character_portrait_thumb', character_id=character.id, v=character.portrait_hash) }}" alt="">
                 </div>
                 {% endif %}
                 {% if character.description %}
@@ -2641,14 +2691,49 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
     <div class="modal-box character-detail-modal-box{% if character.has_portrait %} has-portrait{% endif %}" tabindex="-1">
         <h3 id="character-detail-title-{{ character.id }}" class="character-detail-modal-title">{{ character.name }}</h3>
         {% if character.has_portrait %}
-        <div class="character-detail-modal-portrait">
-            <img src="{{ url_for('character_portrait', character_id=character.id, v=character.portrait_hash) }}" alt="{{ character.name }}">
-            <a href="{{ url_for('download_character_portrait', character_id=character.id) }}"
-               class="character-portrait-download" download
-               title="Download portrait" data-i18n-title="book.characterPortraitDownload"
-               aria-label="Download portrait" data-i18n-aria-label="book.characterPortraitDownload">
-                <span aria-hidden="true">&#8681;</span>
-            </a>
+        <div class="character-detail-modal-gallery" role="group" aria-label="Portrait gallery"
+             data-i18n-aria-label="book.characterPortraitGallery" data-character-portrait-gallery>
+            {% for portrait in character.portraits %}
+            <div class="character-detail-modal-portrait" data-character-portrait-slide{% if not loop.first %} hidden{% endif %}>
+                <img src="{{ url_for('character_portrait_image', portrait_id=portrait.id, v=portrait.portrait_hash) }}" alt="{{ character.name }}">
+                {% if portrait.caption %}
+                <div class="character-portrait-caption">{{ portrait.caption }}</div>
+                {% endif %}
+                <button type="button" class="character-portrait-featured"
+                        data-character-primary-button
+                        data-character-id="{{ character.id }}"
+                        data-portrait-id="{{ portrait.id }}"
+                        data-primary-url="{{ url_for('set_character_primary_portrait', book_id=book_id, cid=character.id, portrait_id=portrait.id) }}"
+                        data-thumbnail-url="{{ url_for('character_portrait_thumb', character_id=character.id, v=portrait.portrait_hash) }}"
+                        aria-pressed="{{ 'true' if portrait.is_primary else 'false' }}"
+                        title="Use on character card" data-i18n-title="book.characterPortraitCard"
+                        aria-label="Use on character card" data-i18n-aria-label="book.characterPortraitCard">
+                    <span aria-hidden="true">&#9733;</span>
+                </button>
+                <a href="{{ url_for('download_character_portrait_image', portrait_id=portrait.id) }}"
+                   class="character-portrait-download" download
+                   title="Download portrait" data-i18n-title="book.characterPortraitDownload"
+                   aria-label="Download portrait" data-i18n-aria-label="book.characterPortraitDownload">
+                    <span aria-hidden="true">&#8681;</span>
+                </a>
+            </div>
+            {% endfor %}
+            {% if character.portraits | length > 1 %}
+            <button type="button" class="character-portrait-nav character-portrait-previous"
+                    onclick="window.stepCharacterPortrait(this, -1)"
+                    title="Previous portrait" data-i18n-title="book.characterPortraitPrevious"
+                    aria-label="Previous portrait" data-i18n-aria-label="book.characterPortraitPrevious">
+                <span aria-hidden="true">&#10094;</span>
+            </button>
+            <button type="button" class="character-portrait-nav character-portrait-next"
+                    onclick="window.stepCharacterPortrait(this, 1)"
+                    title="Next portrait" data-i18n-title="book.characterPortraitNext"
+                    aria-label="Next portrait" data-i18n-aria-label="book.characterPortraitNext">
+                <span aria-hidden="true">&#10095;</span>
+            </button>
+            <span class="character-portrait-position" data-character-portrait-position aria-live="polite">1 / {{ character.portraits | length }}</span>
+            {% endif %}
+            <span class="character-portrait-primary-status" data-character-primary-status role="status" aria-live="polite"></span>
         </div>
         {% endif %}
         <div class="annotation-character-badges character-detail-modal-badges">
@@ -2704,18 +2789,7 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
             <label for="character-edit-biography-{{ character.id }}" data-i18n="book.characterBiography">Biography</label>
             <textarea id="character-edit-biography-{{ character.id }}" name="biography" class="form-control" rows="6"
                       placeholder="Biography" data-i18n-placeholder="book.characterBiographyPlaceholder">{{ character.biography }}</textarea>
-            <label for="character-edit-portrait-{{ character.id }}" data-i18n="book.characterPortrait">Portrait</label>
-            {% if character.has_portrait %}
-            <div class="character-portrait-form-preview">
-                <img src="{{ url_for('character_portrait_thumb', character_id=character.id, v=character.portrait_hash) }}" alt="">
-                <label class="character-portrait-remove" for="remove-character-portrait-{{ character.id }}">
-                    <input type="checkbox" id="remove-character-portrait-{{ character.id }}" name="remove_portrait" value="1">
-                    <span data-i18n="book.characterRemovePortrait">Remove current portrait</span>
-                </label>
-            </div>
-            {% endif %}
-            <input type="file" id="character-edit-portrait-{{ character.id }}" name="portrait" class="form-control" accept="image/*">
-            <span class="character-portrait-hint" data-i18n="book.characterPortraitHint">Use a 4:5 image.</span>
+            {{ character_portrait_manager('character-edit-portraits-' ~ character.id, character.portraits) }}
             <div class="annotation-character-form-actions">
                 <button type="button" class="btn btn-secondary" onclick="closeCharacterEditModal('character-edit-modal-{{ character.id }}')" data-i18n="form.cancel">Cancel</button>
                 <button type="submit" class="btn btn-primary" data-i18n="form.save">Save</button>
@@ -2843,6 +2917,92 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
         }
     };
 
+    function translate(key, fallback) {
+        var i18n = window.librariumI18n;
+        return i18n && typeof i18n.t === 'function' ? i18n.t(key) : fallback;
+    }
+
+    window.stepCharacterPortrait = function (button, direction) {
+        var gallery = button.closest('[data-character-portrait-gallery]');
+        if (!gallery) return;
+        var slides = Array.from(gallery.querySelectorAll('[data-character-portrait-slide]'));
+        if (slides.length < 2) return;
+        var currentIndex = slides.findIndex(function (slide) { return !slide.hidden; });
+        var nextIndex = (currentIndex + direction + slides.length) % slides.length;
+        slides.forEach(function (slide, index) {
+            slide.hidden = index !== nextIndex;
+        });
+        var position = gallery.querySelector('[data-character-portrait-position]');
+        if (position) position.textContent = (nextIndex + 1) + ' / ' + slides.length;
+    };
+
+    function savePrimaryPortrait(button) {
+        var gallery = button.closest('[data-character-portrait-gallery]');
+        if (!gallery || button.getAttribute('aria-pressed') === 'true') return;
+        var status = gallery.querySelector('[data-character-primary-status]');
+        button.disabled = true;
+        fetch(button.dataset.primaryUrl, {
+            method: 'POST',
+            headers: { 'Accept': 'application/json' }
+        }).then(function (response) {
+            return response.json().catch(function () {
+                return { ok: false, error: 'The portrait selection could not be saved.' };
+            }).then(function (payload) {
+                if (!response.ok || !payload.ok) {
+                    throw new Error(payload.error || 'The portrait selection could not be saved.');
+                }
+                return payload;
+            });
+        }).then(function (payload) {
+            var characterId = button.dataset.characterId;
+            var portraitId = String(payload.portrait_id);
+            var modal = document.getElementById('character-detail-modal-' + characterId);
+            if (modal) {
+                modal.querySelectorAll('[data-character-primary-button]').forEach(function (item) {
+                    var isPrimary = String(item.dataset.portraitId) === portraitId;
+                    item.setAttribute('aria-pressed', String(isPrimary));
+                    item.classList.toggle('is-primary', isPrimary);
+                });
+            }
+            var editModal = document.getElementById('character-edit-modal-' + characterId);
+            if (editModal) {
+                editModal.querySelectorAll('input[name="primary_portrait"]').forEach(function (radio) {
+                    radio.checked = radio.value === 'existing-' + portraitId;
+                });
+            }
+            var card = document.getElementById('character-' + characterId);
+            var cardPortrait = card && card.querySelector('[data-character-card-portrait]');
+            if (cardPortrait) cardPortrait.src = button.dataset.thumbnailUrl;
+            document.dispatchEvent(new CustomEvent('librarium:character-primary-portrait-updated', {
+                detail: {
+                    characterId: characterId,
+                    portraitId: portraitId,
+                    portraitHash: payload.portrait_hash
+                }
+            }));
+            if (status) {
+                status.textContent = translate('book.characterPortraitPrimarySaved', 'Card portrait updated.');
+                window.setTimeout(function () { status.textContent = ''; }, 2500);
+            }
+        }).catch(function (error) {
+            if (status) {
+                status.textContent = error.message
+                    || translate('book.characterPortraitPrimaryError', 'Could not update the card portrait.');
+            }
+        }).finally(function () {
+            button.disabled = false;
+        });
+    }
+
+    document.addEventListener('click', function (event) {
+        var button = event.target.closest
+            ? event.target.closest('[data-character-primary-button]')
+            : null;
+        if (!button) return;
+        event.preventDefault();
+        savePrimaryPortrait(button);
+    });
+
     function cardFromTarget(target) {
         if (isActionTarget(target)) return null;
         var card = target && target.closest ? target.closest('[data-character-id]') : null;
@@ -2936,8 +3096,21 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
     });
 
     document.addEventListener('keydown', function (event) {
-        if (event.key !== 'Escape' || activeCharacterEditModal || !activeCharacterModal) return;
-        window.closeCharacterModal(activeCharacterModal.id);
+        if (activeCharacterModal && !activeCharacterEditModal
+            && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+            var gallery = activeCharacterModal.querySelector('[data-character-portrait-gallery]');
+            var button = gallery && gallery.querySelector(
+                event.key === 'ArrowLeft' ? '.character-portrait-previous' : '.character-portrait-next'
+            );
+            if (button) {
+                event.preventDefault();
+                window.stepCharacterPortrait(button, event.key === 'ArrowLeft' ? -1 : 1);
+                return;
+            }
+        }
+        if (event.key === 'Escape' && !activeCharacterEditModal && activeCharacterModal) {
+            window.closeCharacterModal(activeCharacterModal.id);
+        }
     });
 }());
 </script>
@@ -2957,14 +3130,186 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
         <textarea id="add-character-description" name="description" rows="2" placeholder="Short description" data-i18n-placeholder="book.characterDescriptionPlaceholder"></textarea>
         <label for="add-character-biography" data-i18n="book.characterBiography">Biography</label>
         <textarea id="add-character-biography" name="biography" rows="4" placeholder="Biography" data-i18n-placeholder="book.characterBiographyPlaceholder"></textarea>
-        <label for="add-character-portrait" data-i18n="book.characterPortrait">Portrait</label>
-        <input type="file" id="add-character-portrait" name="portrait" accept="image/*">
-        <span class="character-portrait-hint" data-i18n="book.characterPortraitHint">Use a 4:5 image.</span>
+        {{ character_portrait_manager('add-character-portraits', []) }}
         <div class="annotation-character-form-actions">
             <button type="submit" class="btn btn-primary btn-sm" data-i18n="book.addCharacterBtn">+ Add Character</button>
         </div>
     </form>
 </div>
+
+<script>
+(function () {
+    function translate(key, fallback) {
+        var i18n = window.librariumI18n;
+        return i18n && typeof i18n.t === 'function' ? i18n.t(key) : fallback;
+    }
+
+    function makeElement(tag, className) {
+        var element = document.createElement(tag);
+        if (className) element.className = className;
+        return element;
+    }
+
+    function makePrimaryControl(manager, value, checked) {
+        var label = makeElement('label', 'character-portrait-primary');
+        label.title = translate('book.characterPortraitCard', 'Use on character card');
+        var radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'primary_portrait';
+        radio.value = value;
+        radio.checked = Boolean(checked);
+        var star = makeElement('span', 'character-portrait-star');
+        star.setAttribute('aria-hidden', 'true');
+        star.textContent = '\u2605';
+        var text = document.createElement('span');
+        text.textContent = translate('book.characterPortraitCard', 'Use on character card');
+        label.append(radio, star, text);
+        return label;
+    }
+
+    function makeCaptionField(manager, id, name, value) {
+        var wrapper = makeElement('div', 'character-portrait-manager-caption');
+        var label = document.createElement('label');
+        label.htmlFor = id;
+        label.textContent = translate('book.characterPortraitCaption', 'Portrait caption');
+        var caption = document.createElement('textarea');
+        caption.id = id;
+        caption.name = name;
+        caption.rows = 2;
+        caption.placeholder = translate(
+            'book.characterPortraitCaptionPlaceholder',
+            'Place, location — circa year'
+        );
+        caption.value = value || '';
+        wrapper.append(label, caption);
+        return wrapper;
+    }
+
+    function makeExistingPortrait(manager, portrait, index) {
+        var item = makeElement('div', 'character-portrait-manager-item');
+        item.dataset.existingPortrait = '';
+        var image = document.createElement('img');
+        image.src = portrait.thumbnail_url || '';
+        image.alt = '';
+        var fields = makeElement('div', 'character-portrait-manager-fields');
+        var prefix = manager.dataset.managerId || 'character-portrait-manager';
+        fields.appendChild(makeCaptionField(
+            manager,
+            prefix + '-caption-existing-' + portrait.id,
+            'portrait_description_' + portrait.id,
+            portrait.caption
+        ));
+        var controls = makeElement('div', 'character-portrait-manager-controls');
+        controls.appendChild(makePrimaryControl(
+            manager,
+            'existing-' + portrait.id,
+            portrait.is_primary || index === 0
+        ));
+        var removeLabel = makeElement('label', 'character-portrait-remove');
+        var removeInput = document.createElement('input');
+        removeInput.type = 'checkbox';
+        removeInput.name = 'remove_portraits';
+        removeInput.value = portrait.id;
+        removeInput.setAttribute('data-remove-character-portrait', '');
+        var removeText = document.createElement('span');
+        removeText.textContent = translate('book.characterRemovePortrait', 'Remove portrait');
+        removeLabel.append(removeInput, removeText);
+        controls.appendChild(removeLabel);
+        fields.appendChild(controls);
+        item.append(image, fields);
+        return item;
+    }
+
+    function clearNewPortraits(manager) {
+        (manager.portraitObjectUrls || []).forEach(function (url) {
+            URL.revokeObjectURL(url);
+        });
+        manager.portraitObjectUrls = [];
+        var list = manager.querySelector('[data-new-portrait-list]');
+        if (list) list.replaceChildren();
+    }
+
+    function renderNewPortraits(manager) {
+        var input = manager.querySelector('[data-character-portrait-files]');
+        var list = manager.querySelector('[data-new-portrait-list]');
+        if (!input || !list) return;
+        var existingPrimary = Array.from(
+            manager.querySelectorAll('[data-existing-portrait] input[name="primary_portrait"]')
+        ).some(function (radio) {
+            var item = radio.closest('[data-existing-portrait]');
+            var remove = item && item.querySelector('[data-remove-character-portrait]');
+            return radio.checked && !(remove && remove.checked);
+        });
+        clearNewPortraits(manager);
+        Array.from(input.files || []).forEach(function (file, index) {
+            var item = makeElement('div', 'character-portrait-manager-item');
+            item.dataset.newPortrait = '';
+            var image = document.createElement('img');
+            var objectUrl = URL.createObjectURL(file);
+            manager.portraitObjectUrls.push(objectUrl);
+            image.src = objectUrl;
+            image.alt = '';
+            var fields = makeElement('div', 'character-portrait-manager-fields');
+            var prefix = manager.dataset.managerId || 'character-portrait-manager';
+            fields.appendChild(makeCaptionField(
+                manager,
+                prefix + '-caption-new-' + index,
+                'new_portrait_description_' + index,
+                ''
+            ));
+            var controls = makeElement('div', 'character-portrait-manager-controls');
+            controls.appendChild(makePrimaryControl(
+                manager,
+                'new-' + index,
+                !existingPrimary && index === 0
+            ));
+            fields.appendChild(controls);
+            item.append(image, fields);
+            list.appendChild(item);
+        });
+    }
+
+    window.renderCharacterPortraitManager = function (manager, portraits) {
+        if (!manager) return;
+        var existingList = manager.querySelector('[data-existing-portrait-list]');
+        var input = manager.querySelector('[data-character-portrait-files]');
+        if (!existingList || !input) return;
+        existingList.replaceChildren();
+        (Array.isArray(portraits) ? portraits : []).forEach(function (portrait, index) {
+            existingList.appendChild(makeExistingPortrait(manager, portrait, index));
+        });
+        input.value = '';
+        clearNewPortraits(manager);
+    };
+
+    document.querySelectorAll('[data-character-portrait-manager]').forEach(function (manager) {
+        if (manager.dataset.portraitManagerInitialized) return;
+        manager.dataset.portraitManagerInitialized = 'true';
+        var input = manager.querySelector('[data-character-portrait-files]');
+        if (input) input.addEventListener('change', function () {
+            renderNewPortraits(manager);
+        });
+        manager.addEventListener('change', function (event) {
+            var removeInput = event.target.closest
+                ? event.target.closest('[data-remove-character-portrait]')
+                : null;
+            if (!removeInput || !removeInput.checked) return;
+            var item = removeInput.closest('[data-existing-portrait]');
+            var primary = item && item.querySelector('input[name="primary_portrait"]');
+            if (!primary || !primary.checked) return;
+            var replacement = Array.from(manager.querySelectorAll('input[name="primary_portrait"]'))
+                .find(function (radio) {
+                    if (radio === primary) return false;
+                    var owner = radio.closest('[data-existing-portrait]');
+                    var ownerRemove = owner && owner.querySelector('[data-remove-character-portrait]');
+                    return !(ownerRemove && ownerRemove.checked);
+                });
+            primary.checked = false;
+            if (replacement) replacement.checked = true;
+        });
+    });
+}());
+</script>
 
 </section>
 

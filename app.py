@@ -157,18 +157,24 @@ def _character_form_values() -> tuple[str | None, list[str], str | None]:
     return importance, roles, None
 
 
-def _character_portrait_upload_values() -> tuple[bytes | None, bytes | None, str | None, str | None]:
-    portrait_file = request.files.get("portrait")
-    if not portrait_file or not portrait_file.filename:
-        return None, None, None, None
+def _character_portrait_upload_values() -> tuple[list[tuple[int, bytes, bytes, str, str]], str | None]:
+    portrait_files = request.files.getlist("portraits")
+    if not any(portrait_file and portrait_file.filename for portrait_file in portrait_files):
+        portrait_file = request.files.get("portrait")
+        portrait_files = [portrait_file] if portrait_file else []
 
-    portrait_blob = portrait_file.read()
-    portrait_thumb = _generate_thumbnail(portrait_blob)
-    if not portrait_thumb:
-        return None, None, None, "Character portrait must be a valid image."
-
-    portrait_hash = hashlib.md5(portrait_blob).hexdigest()[:12]
-    return portrait_blob, portrait_thumb, portrait_hash, None
+    uploads = []
+    for index, portrait_file in enumerate(portrait_files):
+        if not portrait_file or not portrait_file.filename:
+            continue
+        portrait_blob = portrait_file.read()
+        portrait_thumb = _generate_thumbnail(portrait_blob)
+        if not portrait_thumb:
+            return [], "Character portrait must be a valid image."
+        portrait_hash = hashlib.md5(portrait_blob).hexdigest()[:12]
+        caption = request.form.get(f"new_portrait_description_{index}", "").strip()
+        uploads.append((index, portrait_blob, portrait_thumb, portrait_hash, caption))
+    return uploads, None
 
 
 def _character_from_row(row: sqlite3.Row) -> dict:
@@ -179,6 +185,208 @@ def _character_from_row(row: sqlite3.Row) -> dict:
     character["has_portrait"] = bool(character.get("has_portrait"))
     character["portrait_hash"] = character.get("portrait_hash") or ""
     return character
+
+
+def _attach_character_portraits(db: sqlite3.Connection, characters: list[dict]) -> None:
+    if not characters:
+        return
+
+    character_ids = [int(character["id"]) for character in characters]
+    placeholders = ",".join("?" for _ in character_ids)
+    rows = db.execute(
+        "SELECT id, character_id, display_order, caption, is_primary, portrait_hash "
+        "FROM character_portraits "
+        f"WHERE character_id IN ({placeholders}) "
+        "ORDER BY character_id, is_primary DESC, display_order, id",
+        character_ids,
+    ).fetchall()
+    portraits_by_character = {}
+    for row in rows:
+        portrait = dict(row)
+        portrait["is_primary"] = bool(portrait["is_primary"])
+        portrait["thumbnail_url"] = url_for(
+            "character_portrait_image_thumbnail",
+            portrait_id=portrait["id"],
+            v=portrait["portrait_hash"] or "",
+        )
+        portraits_by_character.setdefault(portrait["character_id"], []).append(portrait)
+
+    for character in characters:
+        portraits = portraits_by_character.get(character["id"], [])
+        if portraits and not any(portrait["is_primary"] for portrait in portraits):
+            portraits[0]["is_primary"] = True
+        primary = next((portrait for portrait in portraits if portrait["is_primary"]), None)
+        character["portraits"] = portraits
+        character["has_portrait"] = bool(primary)
+        character["portrait_hash"] = primary["portrait_hash"] or "" if primary else ""
+
+
+def _primary_character_portrait(db: sqlite3.Connection, character_id: int) -> sqlite3.Row | None:
+    return db.execute(
+        "SELECT id, portrait_hash, portrait_thumb FROM character_portraits "
+        "WHERE character_id = ? ORDER BY is_primary DESC, display_order, id LIMIT 1",
+        (character_id,),
+    ).fetchone()
+
+
+def _sync_character_primary_portrait(
+    db: sqlite3.Connection,
+    character_id: int,
+    portrait_id: int | None,
+) -> None:
+    db.execute(
+        "UPDATE character_portraits SET is_primary = 0 WHERE character_id = ?",
+        (character_id,),
+    )
+    if portrait_id is None:
+        db.execute(
+            "UPDATE characters SET has_portrait = 0, portrait_hash = '', portrait_thumb = NULL "
+            "WHERE id = ?",
+            (character_id,),
+        )
+        return
+
+    db.execute(
+        "UPDATE character_portraits SET is_primary = 1 "
+        "WHERE id = ? AND character_id = ?",
+        (portrait_id, character_id),
+    )
+    row = db.execute(
+        "SELECT portrait_hash, portrait_thumb FROM character_portraits "
+        "WHERE id = ? AND character_id = ?",
+        (portrait_id, character_id),
+    ).fetchone()
+    if not row:
+        db.execute(
+            "UPDATE characters SET has_portrait = 0, portrait_hash = '', portrait_thumb = NULL "
+            "WHERE id = ?",
+            (character_id,),
+        )
+        return
+    db.execute(
+        "UPDATE characters SET has_portrait = 1, portrait_hash = ?, portrait_thumb = ? "
+        "WHERE id = ?",
+        (row["portrait_hash"], row["portrait_thumb"], character_id),
+    )
+
+
+def _apply_character_portrait_form(
+    db: sqlite3.Connection,
+    character_id: int,
+    uploads: list[tuple[int, bytes, bytes, str, str]],
+) -> tuple[list[tuple[int, bytes]], list[int]]:
+    existing_rows = db.execute(
+        "SELECT id, display_order, caption, is_primary FROM character_portraits "
+        "WHERE character_id = ? ORDER BY display_order, id",
+        (character_id,),
+    ).fetchall()
+    existing_ids = {row["id"] for row in existing_rows}
+    old_primary_id = next((row["id"] for row in existing_rows if row["is_primary"]), None)
+    created_files = []
+    removed_ids: set[int] = set()
+    new_ids_by_index = {}
+    managed = request.form.get("portrait_manager") == "1"
+
+    if managed:
+        for value in request.form.getlist("remove_portraits"):
+            try:
+                portrait_id = int(value)
+            except (TypeError, ValueError):
+                continue
+            if portrait_id in existing_ids:
+                removed_ids.add(portrait_id)
+        if request.form.get("remove_portrait") == "1" and old_primary_id is not None:
+            removed_ids.add(old_primary_id)
+
+        for row in existing_rows:
+            portrait_id = row["id"]
+            caption_field = f"portrait_description_{portrait_id}"
+            if portrait_id not in removed_ids and caption_field in request.form:
+                db.execute(
+                    "UPDATE character_portraits SET caption = ? WHERE id = ? AND character_id = ?",
+                    (request.form.get(caption_field, "").strip(), portrait_id, character_id),
+                )
+        for portrait_id in removed_ids:
+            db.execute(
+                "DELETE FROM character_portraits WHERE id = ? AND character_id = ?",
+                (portrait_id, character_id),
+            )
+
+        next_order = db.execute(
+            "SELECT COALESCE(MAX(display_order), -1) + 1 FROM character_portraits WHERE character_id = ?",
+            (character_id,),
+        ).fetchone()[0]
+        for index, blob, thumbnail, image_hash, caption in uploads:
+            cursor = db.execute(
+                "INSERT INTO character_portraits "
+                "(character_id, display_order, caption, is_primary, portrait_hash, portrait_thumb) "
+                "VALUES (?, ?, ?, 0, ?, ?)",
+                (character_id, next_order, caption, image_hash, thumbnail),
+            )
+            new_ids_by_index[index] = int(cursor.lastrowid)
+            created_files.append((int(cursor.lastrowid), blob))
+            next_order += 1
+
+        selected_id = None
+        selected_value = request.form.get("primary_portrait", "")
+        try:
+            if selected_value.startswith("existing-"):
+                selected_id = int(selected_value.removeprefix("existing-"))
+            elif selected_value.startswith("new-"):
+                selected_id = new_ids_by_index.get(int(selected_value.removeprefix("new-")))
+        except ValueError:
+            selected_id = None
+    else:
+        selected_id = old_primary_id
+        if request.form.get("remove_portrait") == "1" and old_primary_id is not None:
+            db.execute(
+                "DELETE FROM character_portraits WHERE id = ? AND character_id = ?",
+                (old_primary_id, character_id),
+            )
+            removed_ids.add(old_primary_id)
+            selected_id = None
+
+        next_order = db.execute(
+            "SELECT COALESCE(MAX(display_order), -1) + 1 FROM character_portraits WHERE character_id = ?",
+            (character_id,),
+        ).fetchone()[0]
+        primary_updated = False
+        for index, blob, thumbnail, image_hash, caption in uploads:
+            if selected_id is not None and not primary_updated:
+                db.execute(
+                    "UPDATE character_portraits SET portrait_hash = ?, portrait_thumb = ? "
+                    "WHERE id = ? AND character_id = ?",
+                    (image_hash, thumbnail, selected_id, character_id),
+                )
+                created_files.append((selected_id, blob))
+                primary_updated = True
+                continue
+            cursor = db.execute(
+                "INSERT INTO character_portraits "
+                "(character_id, display_order, caption, is_primary, portrait_hash, portrait_thumb) "
+                "VALUES (?, ?, ?, 0, ?, ?)",
+                (character_id, next_order, caption, image_hash, thumbnail),
+            )
+            portrait_id = int(cursor.lastrowid)
+            created_files.append((portrait_id, blob))
+            if selected_id is None:
+                selected_id = portrait_id
+            next_order += 1
+
+    remaining_rows = db.execute(
+        "SELECT id, display_order, is_primary FROM character_portraits "
+        "WHERE character_id = ? ORDER BY display_order, id",
+        (character_id,),
+    ).fetchall()
+    remaining_ids = {row["id"] for row in remaining_rows}
+    if selected_id not in remaining_ids:
+        selected_id = next((row["id"] for row in remaining_rows if row["is_primary"]), None)
+    if selected_id is None and remaining_rows:
+        selected_id = remaining_rows[0]["id"]
+
+    _sync_character_primary_portrait(db, character_id, selected_id)
+    return created_files, sorted(removed_ids)
+
 
 DICTIONARY_SOURCES = (
     {"key": "free_dictionary", "label": "Free Dictionary API", "label_key": "book.dictionarySourceFreeDictionary"},
@@ -841,9 +1049,9 @@ def _author_photo_path(author_name: str, username: str | None = None) -> Path:
     return _user_images_dir(username) / "authors" / f"{slug}.webp"
 
 
-def _character_portrait_path(character_id: int | str, username: str | None = None) -> Path:
-    """Return the filesystem path for a character's full-size portrait."""
-    return _user_images_dir(username) / "characters" / f"{character_id}.webp"
+def _character_portrait_path(portrait_id: int | str, username: str | None = None) -> Path:
+    """Return the filesystem path for a full-size character portrait."""
+    return _user_images_dir(username) / "characters" / f"{portrait_id}.webp"
 
 
 def _save_image_file(dest: Path, blob: bytes) -> None:
@@ -1228,6 +1436,7 @@ def _run_all_migrations() -> None:
     migrate_add_session_page_range()
     migrate_add_finish_plan_mode()
     migrate_add_chapters()
+    migrate_add_character_portrait_gallery()
 
 
 # ── Migration: Add readings table ───────────────────────────────────────
@@ -2682,6 +2891,43 @@ def migrate_add_character_portrait() -> None:
         db.execute(
             "ALTER TABLE characters ADD COLUMN portrait_thumb BLOB DEFAULT NULL"
         )
+    db.commit()
+    db.close()
+
+
+def migrate_add_character_portrait_gallery() -> None:
+    """Create the portrait gallery and preserve existing character image paths."""
+    if not DB_PATH.exists():
+        return
+
+    db = sqlite3.connect(str(DB_PATH))
+    db.execute("PRAGMA foreign_keys=OFF")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS character_portraits (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            character_id   INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+            display_order  INTEGER NOT NULL DEFAULT 0,
+            caption        TEXT    NOT NULL DEFAULT '',
+            is_primary     INTEGER NOT NULL DEFAULT 0,
+            portrait_hash  TEXT    NOT NULL DEFAULT '',
+            portrait_thumb BLOB    DEFAULT NULL
+        )
+    """)
+    # Reuse character IDs for legacy primary portraits so their files keep the same paths.
+    db.execute(
+        "INSERT OR IGNORE INTO character_portraits "
+        "(id, character_id, display_order, caption, is_primary, portrait_hash, portrait_thumb) "
+        "SELECT id, id, 0, '', 1, portrait_hash, portrait_thumb "
+        "FROM characters WHERE has_portrait = 1"
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_character_portraits_order "
+        "ON character_portraits(character_id, display_order, id)"
+    )
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_character_portraits_primary "
+        "ON character_portraits(character_id) WHERE is_primary = 1"
+    )
     db.commit()
     db.close()
 
@@ -8951,6 +9197,7 @@ def book_detail(book_id: str):
         "WHERE book_id = ? ORDER BY display_order, name COLLATE NOCASE, id",
         (book_id,),
     ).fetchall()]
+    _attach_character_portraits(db, characters)
 
     return render_template(
         "book_detail.html",
@@ -9124,15 +9371,27 @@ def book_cover_thumb(book_id: str):
 
 @app.route("/character_portrait/<int:character_id>")
 def character_portrait(character_id: int):
-    """Serve a character's full-size portrait from the filesystem."""
-    db = get_db()
-    row = db.execute(
-        "SELECT portrait_hash, portrait_thumb FROM characters WHERE id = ? AND has_portrait = 1",
-        (character_id,),
-    ).fetchone()
+    """Serve a character's primary full-size portrait."""
+    row = _primary_character_portrait(get_db(), character_id)
     if not row:
         abort(404)
 
+    return _character_portrait_image_response(row)
+
+
+@app.route("/character_portrait_image/<int:portrait_id>")
+def character_portrait_image(portrait_id: int):
+    """Serve one full-size portrait from a character's gallery."""
+    row = get_db().execute(
+        "SELECT id, portrait_hash, portrait_thumb FROM character_portraits WHERE id = ?",
+        (portrait_id,),
+    ).fetchone()
+    if not row:
+        abort(404)
+    return _character_portrait_image_response(row)
+
+
+def _character_portrait_image_response(row: sqlite3.Row) -> Response:
     portrait_hash = row["portrait_hash"] or ""
     etag_from_client = request.headers.get("If-None-Match", "").strip(' "')
     if etag_from_client and portrait_hash == etag_from_client:
@@ -9141,7 +9400,7 @@ def character_portrait(character_id: int):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return resp
 
-    portrait_path = _character_portrait_path(character_id)
+    portrait_path = _character_portrait_path(row["id"])
     if portrait_path.exists():
         resp = make_response(portrait_path.read_bytes())
         resp.headers["Content-Type"] = "image/webp"
@@ -9161,17 +9420,40 @@ def character_portrait(character_id: int):
 
 @app.route("/character_portrait/<int:character_id>/download")
 def download_character_portrait(character_id: int):
-    """Download a character's original portrait, or its stored thumbnail."""
-    db = get_db()
-    row = db.execute(
-        "SELECT name, portrait_thumb FROM characters WHERE id = ? AND has_portrait = 1",
+    """Download a character's primary original portrait."""
+    row = get_db().execute(
+        "SELECT c.name, p.id, p.portrait_thumb FROM character_portraits p "
+        "JOIN characters c ON c.id = p.character_id "
+        "WHERE p.character_id = ? ORDER BY p.is_primary DESC, p.display_order, p.id LIMIT 1",
         (character_id,),
     ).fetchone()
     if not row:
         abort(404)
 
-    portrait_path = _character_portrait_path(character_id)
-    portrait_blob = portrait_path.read_bytes() if portrait_path.exists() else row["portrait_thumb"]
+    return _character_portrait_download_response(row["name"], row["id"], row["portrait_thumb"])
+
+
+@app.route("/character_portrait_image/<int:portrait_id>/download")
+def download_character_portrait_image(portrait_id: int):
+    """Download one original portrait from a character's gallery."""
+    row = get_db().execute(
+        "SELECT c.name, p.id, p.portrait_thumb FROM character_portraits p "
+        "JOIN characters c ON c.id = p.character_id WHERE p.id = ?",
+        (portrait_id,),
+    ).fetchone()
+    if not row:
+        abort(404)
+
+    return _character_portrait_download_response(row["name"], row["id"], row["portrait_thumb"])
+
+
+def _character_portrait_download_response(
+    character_name: str,
+    portrait_id: int,
+    portrait_thumb: bytes | None,
+) -> Response:
+    portrait_path = _character_portrait_path(portrait_id)
+    portrait_blob = portrait_path.read_bytes() if portrait_path.exists() else portrait_thumb
     if not portrait_blob:
         abort(404)
 
@@ -9193,7 +9475,7 @@ def download_character_portrait(character_id: int):
         "HEIF": ("image/heif", "heif"),
     }
     content_type, extension = format_details.get(image_format, ("image/webp", "webp"))
-    filename_base = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "-", row["name"] or "character")
+    filename_base = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "-", character_name or "character")
     filename_base = re.sub(r"\s+", " ", filename_base).strip(" .")[:120] or "character"
     fallback_base = re.sub(r"[^A-Za-z0-9._ -]+", "-", filename_base).strip(" .")[:120] or "character"
     filename = f"{filename_base}.{extension}"
@@ -9210,15 +9492,25 @@ def download_character_portrait(character_id: int):
 
 @app.route("/character_portrait_thumb/<int:character_id>")
 def character_portrait_thumb(character_id: int):
-    """Serve a thumbnail version of a character's portrait."""
-    db = get_db()
-    row = db.execute(
-        "SELECT portrait_thumb, portrait_hash FROM characters WHERE id = ? AND has_portrait = 1",
-        (character_id,),
-    ).fetchone()
-    if not row:
-        abort(404)
+    """Serve a thumbnail of a character's primary portrait."""
+    return _character_portrait_thumbnail_response(
+        _primary_character_portrait(get_db(), character_id)
+    )
 
+
+@app.route("/character_portrait_image/<int:portrait_id>/thumbnail")
+def character_portrait_image_thumbnail(portrait_id: int):
+    """Serve a thumbnail for one portrait in a character's gallery."""
+    row = get_db().execute(
+        "SELECT portrait_thumb, portrait_hash FROM character_portraits WHERE id = ?",
+        (portrait_id,),
+    ).fetchone()
+    return _character_portrait_thumbnail_response(row)
+
+
+def _character_portrait_thumbnail_response(row: sqlite3.Row | None) -> Response:
+    if not row or not row["portrait_thumb"]:
+        abort(404)
     portrait_hash = row["portrait_hash"] or ""
     etag_from_client = request.headers.get("If-None-Match", "").strip(' "')
     if etag_from_client and ("t-" + portrait_hash) == etag_from_client:
@@ -9226,9 +9518,6 @@ def character_portrait_thumb(character_id: int):
         resp.headers["ETag"] = f'"t-{portrait_hash}"'
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return resp
-
-    if not row["portrait_thumb"]:
-        abort(404)
 
     resp = make_response(row["portrait_thumb"])
     resp.headers["Content-Type"] = "image/jpeg"
@@ -9823,7 +10112,7 @@ def add_character(book_id: str):
         if _annotation_wants_json():
             return jsonify({"ok": False, "error": validation_error}), 400
         return redirect(url_for("book_detail", book_id=book_id, _anchor="characters"))
-    portrait_blob, portrait_thumb, portrait_hash, portrait_error = _character_portrait_upload_values()
+    portrait_uploads, portrait_error = _character_portrait_upload_values()
     if portrait_error:
         if _annotation_wants_json():
             return jsonify({"ok": False, "error": portrait_error}), 400
@@ -9837,23 +10126,30 @@ def add_character(book_id: str):
     ).fetchone()["next_order"]
     cursor = db.execute(
         "INSERT INTO characters (book_id, display_order, name, description, biography, importance, roles, deceased, "
-        "has_portrait, portrait_hash, portrait_thumb) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "has_portrait, portrait_hash, portrait_thumb) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, '', NULL)",
         (
             book_id, next_order, name, description, biography, importance, json.dumps(roles), deceased,
-            1 if portrait_blob else 0, portrait_hash or "", portrait_thumb,
         ),
     )
+    character_id = int(cursor.lastrowid)
+    created_files, removed_ids = _apply_character_portrait_form(
+        db, character_id, portrait_uploads
+    )
     db.commit()
-    if portrait_blob:
-        _save_image_file(_character_portrait_path(cursor.lastrowid), portrait_blob)
+    for portrait_id, portrait_blob in created_files:
+        _save_image_file(_character_portrait_path(portrait_id), portrait_blob)
+    for portrait_id in removed_ids:
+        _delete_image_file(_character_portrait_path(portrait_id))
     row = db.execute(
         "SELECT id, display_order, name, description, biography, importance, roles, deceased, has_portrait, portrait_hash FROM characters "
         "WHERE id = ? AND book_id = ?",
-        (cursor.lastrowid, book_id),
+        (character_id, book_id),
     ).fetchone()
     if _annotation_wants_json():
-        return jsonify({"ok": True, "character": _character_from_row(row)})
-    return redirect(url_for("book_detail", book_id=book_id, _anchor=f"character-{cursor.lastrowid}"))
+        saved_character = [_character_from_row(row)]
+        _attach_character_portraits(db, saved_character)
+        return jsonify({"ok": True, "character": saved_character[0]})
+    return redirect(url_for("book_detail", book_id=book_id, _anchor=f"character-{character_id}"))
 
 
 @app.route("/book/<book_id>/characters/reorder", methods=["POST"])
@@ -9894,9 +10190,52 @@ def reorder_characters(book_id: str):
     return redirect(url_for("book_detail", book_id=book_id, _anchor="characters"))
 
 
+@app.route(
+    "/book/<book_id>/characters/<int:cid>/portraits/<int:portrait_id>/primary",
+    methods=["POST"],
+)
+def set_character_primary_portrait(book_id: str, cid: int, portrait_id: int):
+    db = get_db()
+    if not db.execute(
+        "SELECT id FROM characters WHERE id = ? AND book_id = ?",
+        (cid, book_id),
+    ).fetchone():
+        if _annotation_wants_json():
+            return jsonify({"ok": False, "error": "Character not found."}), 404
+        abort(404)
+
+    portrait = db.execute(
+        "SELECT id, portrait_hash FROM character_portraits "
+        "WHERE id = ? AND character_id = ?",
+        (portrait_id, cid),
+    ).fetchone()
+    if not portrait:
+        if _annotation_wants_json():
+            return jsonify({"ok": False, "error": "Portrait not found."}), 404
+        abort(404)
+
+    _sync_character_primary_portrait(db, cid, portrait_id)
+    db.commit()
+    if _annotation_wants_json():
+        return jsonify({
+            "ok": True,
+            "portrait_id": portrait_id,
+            "portrait_hash": portrait["portrait_hash"] or "",
+        })
+    return redirect(url_for("book_detail", book_id=book_id, _anchor=f"character-{cid}"))
+
+
 @app.route("/book/<book_id>/characters/<int:cid>/edit", methods=["POST"])
 def edit_character(book_id: str, cid: int):
     db = get_db()
+    if not db.execute(
+        "SELECT id FROM characters WHERE id = ? AND book_id = ?",
+        (cid, book_id),
+    ).fetchone():
+        if _annotation_wants_json():
+            return jsonify({"ok": False, "error": "Character not found."}), 404
+        abort(404)
+
     name = request.form.get("name", "").strip()
     description = request.form.get("description", "").strip()
     biography = request.form.get("biography", "").strip()
@@ -9910,7 +10249,7 @@ def edit_character(book_id: str, cid: int):
         if _annotation_wants_json():
             return jsonify({"ok": False, "error": validation_error}), 400
         return redirect(url_for("book_detail", book_id=book_id, _anchor="characters"))
-    portrait_blob, portrait_thumb, portrait_hash, portrait_error = _character_portrait_upload_values()
+    portrait_uploads, portrait_error = _character_portrait_upload_values()
     if portrait_error:
         if _annotation_wants_json():
             return jsonify({"ok": False, "error": portrait_error}), 400
@@ -9922,43 +10261,46 @@ def edit_character(book_id: str, cid: int):
         "WHERE id = ? AND book_id = ?",
         (name, description, biography, importance, json.dumps(roles), deceased, cid, book_id),
     )
-    db.commit()
     if cursor.rowcount == 0:
         if _annotation_wants_json():
             return jsonify({"ok": False, "error": "Character not found."}), 404
         abort(404)
-    if portrait_blob:
-        db.execute(
-            "UPDATE characters SET has_portrait = 1, portrait_hash = ?, portrait_thumb = ? "
-            "WHERE id = ? AND book_id = ?",
-            (portrait_hash, portrait_thumb, cid, book_id),
-        )
-        db.commit()
-        _save_image_file(_character_portrait_path(cid), portrait_blob)
-    elif request.form.get("remove_portrait") == "1":
-        db.execute(
-            "UPDATE characters SET has_portrait = 0, portrait_hash = '', portrait_thumb = NULL "
-            "WHERE id = ? AND book_id = ?",
-            (cid, book_id),
-        )
-        db.commit()
-        _delete_image_file(_character_portrait_path(cid))
+    created_files, removed_ids = _apply_character_portrait_form(
+        db, cid, portrait_uploads
+    )
+    db.commit()
+    for portrait_id, portrait_blob in created_files:
+        _save_image_file(_character_portrait_path(portrait_id), portrait_blob)
+    for portrait_id in removed_ids:
+        _delete_image_file(_character_portrait_path(portrait_id))
     row = db.execute(
         "SELECT id, display_order, name, description, biography, importance, roles, deceased, has_portrait, portrait_hash FROM characters "
         "WHERE id = ? AND book_id = ?",
         (cid, book_id),
     ).fetchone()
     if _annotation_wants_json():
-        return jsonify({"ok": True, "character": _character_from_row(row)})
+        saved_character = [_character_from_row(row)]
+        _attach_character_portraits(db, saved_character)
+        return jsonify({"ok": True, "character": saved_character[0]})
     return redirect(url_for("book_detail", book_id=book_id, _anchor=f"character-{cid}"))
 
 
 @app.route("/book/<book_id>/characters/<int:cid>/delete", methods=["POST"])
 def delete_character(book_id: str, cid: int):
     db = get_db()
+    portrait_ids = [
+        row["id"]
+        for row in db.execute(
+            "SELECT p.id FROM character_portraits p "
+            "JOIN characters c ON c.id = p.character_id "
+            "WHERE c.id = ? AND c.book_id = ?",
+            (cid, book_id),
+        ).fetchall()
+    ]
     db.execute("DELETE FROM characters WHERE id = ? AND book_id = ?", (cid, book_id))
     db.commit()
-    _delete_image_file(_character_portrait_path(cid))
+    for portrait_id in portrait_ids:
+        _delete_image_file(_character_portrait_path(portrait_id))
     return redirect(url_for("book_detail", book_id=book_id, _anchor="characters"))
 
 
@@ -11759,10 +12101,27 @@ def delete_book(book_id: str):
     periods_data = [dict(p) for p in periods]
     chapters = db.execute("SELECT * FROM chapters WHERE book_id = ?", (book_id,)).fetchall()
     chapters_data = [dict(chapter) for chapter in chapters]
-    character_ids = [
-        row["id"]
-        for row in db.execute("SELECT id FROM characters WHERE book_id = ?", (book_id,)).fetchall()
+    characters_data = [
+        dict(character)
+        for character in db.execute(
+            "SELECT * FROM characters WHERE book_id = ?",
+            (book_id,),
+        ).fetchall()
     ]
+    for character in characters_data:
+        if _character_portrait_path(character["id"]).is_file():
+            character["portrait_thumb"] = None
+    character_portraits_data = [
+        dict(portrait)
+        for portrait in db.execute(
+            "SELECT p.* FROM character_portraits p "
+            "JOIN characters c ON c.id = p.character_id WHERE c.book_id = ?",
+            (book_id,),
+        ).fetchall()
+    ]
+    for portrait in character_portraits_data:
+        if _character_portrait_path(portrait["id"]).is_file():
+            portrait["portrait_thumb"] = None
     ratings = db.execute("SELECT * FROM ratings WHERE book_id = ?", (book_id,)).fetchall()
     ratings_data = [dict(r) for r in ratings]
     
@@ -11773,6 +12132,8 @@ def delete_book(book_id: str):
         "sessions": sessions_data,
         "periods": periods_data,
         "chapters": chapters_data,
+        "characters": characters_data,
+        "character_portraits": character_portraits_data,
         "ratings": ratings_data,
         "work_taxonomy": _get_work_taxonomy(db, work_id) if work_id else None,
         "work_members": work_members,
@@ -11808,8 +12169,7 @@ def delete_book(book_id: str):
     db.execute("DELETE FROM readings WHERE book_id = ?", (book_id,))
     db.execute("DELETE FROM books WHERE id = ?", (book_id,))
     db.commit()
-    for character_id in character_ids:
-        _delete_image_file(_character_portrait_path(character_id))
+    # Keep portrait files in place so the undo flow can restore them by ID.
     
     book_name = book_dict.get("name", "Book")
     flash(f"Book '{book_name}' deleted. <a href='#' onclick='undoDelete(event)' class='undo-link'>Undo</a>", "success")
@@ -11877,7 +12237,27 @@ def undo_delete_book():
         restore_rows("sessions", backup["sessions"])
         restore_rows("periods", backup["periods"])
         restore_rows("chapters", backup.get("chapters", []))
+        restore_rows("characters", backup.get("characters", []))
+        restore_rows("character_portraits", backup.get("character_portraits", []))
         restore_rows("ratings", backup["ratings"])
+
+        for portrait in backup.get("character_portraits", []):
+            portrait_path = _character_portrait_path(portrait["id"])
+            if portrait_path.is_file() and portrait.get("portrait_thumb") is None:
+                portrait_thumb = _generate_thumbnail(portrait_path.read_bytes())
+                if not portrait_thumb:
+                    raise ValueError(f"Could not restore thumbnail for character portrait {portrait['id']}.")
+                db.execute(
+                    "UPDATE character_portraits SET portrait_thumb = ? WHERE id = ?",
+                    (portrait_thumb, portrait["id"]),
+                )
+        for character in backup.get("characters", []):
+            primary_portrait = _primary_character_portrait(db, int(character["id"]))
+            _sync_character_primary_portrait(
+                db,
+                int(character["id"]),
+                int(primary_portrait["id"]) if primary_portrait else None,
+            )
         
         db.commit()
         book_name = backup["book"].get("name", "Book")
