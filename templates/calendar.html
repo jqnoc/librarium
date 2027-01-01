@@ -222,12 +222,34 @@
         return dt.toLocaleDateString(locale, { year: 'numeric', month: 'long' });
     }
 
-    function formatTime(seconds) {
-        if (!seconds) return '';
+    function formatDuration(seconds) {
         var h = Math.floor(seconds / 3600);
         var m = Math.floor((seconds % 3600) / 60);
-        if (h > 0) return '(' + h + 'h ' + m + 'm)';
-        return '(' + m + 'm)';
+        var s = seconds % 60;
+        if (h > 0) return h + 'h ' + m + 'm';
+        if (m > 0) return m + 'm ' + s + 's';
+        return s + 's';
+    }
+
+    function buildReadingLine(ev, link, secondary) {
+        if (ev.pages > 0) {
+            var readLabel = secondary ? t('dash.actReadLower', 'read') : t('dash.read', 'Read');
+            return readLabel + ' <strong>' + ev.pages + '</strong> ' + t('activity.pagesLabel', 'pages') +
+                (secondary ? '' : ' ' + t('dash.of', 'of') + ' ' + link) +
+                (ev.seconds ? ' <span class="dash-feed-time">(' + formatDuration(ev.seconds) + ')</span>' : '');
+        }
+        if (ev.book_format === 'audiobook') {
+            if (secondary) {
+                return t('activity.listenedFor', 'listened for') + ' <strong>' + formatDuration(ev.seconds) + '</strong>';
+            }
+            return t('activity.listenedTo', 'Listened to') + ' ' + link + ' ' +
+                t('activity.forDuration', 'for') + ' <strong>' + formatDuration(ev.seconds) + '</strong>';
+        }
+        var readLabel = secondary ? t('dash.actReadLower', 'read') : t('dash.read', 'Read');
+        if (secondary) {
+            return readLabel + ' ' + t('activity.forDuration', 'for') + ' <strong>' + formatDuration(ev.seconds) + '</strong>';
+        }
+        return readLabel + ' ' + link + ' ' + t('activity.forDuration', 'for') + ' <strong>' + formatDuration(ev.seconds) + '</strong>';
     }
 
     function buildEventLine(ev) {
@@ -250,8 +272,8 @@
             parts.push(seg);
         } else if (ev.started) {
             parts.push('<strong>' + t('dash.actStarted', 'Started reading') + '</strong> ' + link);
-        } else if (ev.pages > 0) {
-            parts.push(t('dash.read', 'Read') + ' <strong>' + ev.pages + '</strong> ' + t('activity.pagesLabel', 'pages') + ' ' + t('dash.of', 'of') + ' ' + link + (ev.seconds ? ' <span class="dash-feed-time">' + formatTime(ev.seconds) + '</span>' : ''));
+        } else if (ev.pages > 0 || ev.seconds > 0) {
+            parts.push(buildReadingLine(ev, link, false));
         } else if (ev.finished) {
             parts.push('<strong>' + t('dash.actFinished', 'Finished') + '</strong> ' + link + ' 🎉');
         }
@@ -262,12 +284,12 @@
         }
 
         // Secondary: read pages (chained)
-        if (ev.pages > 0 && (ev.started || ev.bought || ev.borrowed || ev.gift)) {
-            parts.push(t('dash.read', 'Read').toLowerCase() + ' <strong>' + ev.pages + '</strong> ' + t('activity.pagesLabel', 'pages') + (ev.seconds ? ' <span class="dash-feed-time">' + formatTime(ev.seconds) + '</span>' : ''));
+        if ((ev.pages > 0 || ev.seconds > 0) && (ev.started || ev.bought || ev.borrowed || ev.gift)) {
+            parts.push(buildReadingLine(ev, link, true));
         }
 
         // Secondary: finished (chained)
-        if (ev.finished && (ev.pages > 0 || ev.started || ev.bought || ev.borrowed || ev.gift)) {
+        if (ev.finished && (ev.pages > 0 || ev.seconds > 0 || ev.started || ev.bought || ev.borrowed || ev.gift)) {
             parts.push(t('dash.actFinishedShort', 'finished it') + ' 🎉');
         }
 
@@ -326,6 +348,7 @@
                     bookMap[bid] = {
                         book_id: ev.book_id, book_name: ev.book_name,
                         has_cover: ev.has_cover, cover_hash: ev.cover_hash,
+                        book_format: ev.book_format || 'paper',
                         pages: 0, seconds: 0,
                         started: false, finished: false,
                         bought: false, borrowed: false, gift: false,
@@ -333,6 +356,7 @@
                     };
                 }
                 var g = bookMap[bid];
+                if (ev.book_format) g.book_format = ev.book_format;
                 g.pages += (ev.pages || 0);
                 g.seconds += (ev.seconds || 0);
                 if (ev.started) g.started = true;

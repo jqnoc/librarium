@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add an Ending Satisfaction rating dimension under Story & Plot to record how satisfying, fitting, earned, and effective a book's conclusion is
 
 ### Changed
-- Let all Activity charts switch between Pages and Time, and persist each chart's selected mode across sessions
+- Let Activity charts and the Dashboard Reading Heatmap switch between Pages and Time, persist each selection across sessions, and scale heatmap intensity continuously with actual values
 - Make all interactive date pickers start weeks on Monday using the existing Flatpickr calendar
 - Make AppData the sole storage location for databases, full-size images, and backups, and remove Dropbox authentication and synchronization
 - Let character biographies flow beside desktop portraits and return to full width below them, while stacking portraits cleanly on narrow screens
@@ -60,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Books with Wishlist and Draft statuses are now excluded from the Books by Status Over Time chart
 - Restore the compact global header layout after moving the Reading Session character selector into its dialog
 - Show every reading when `Show All Readings` is enabled on the Library page
+- Include time-only audiobook sessions in daily and period activity summaries, display listening durations in the Dashboard, Calendar, and yearly activity feeds, and count audiobook-only days as reading activity
 
 ## [2.1.0] — 2026-07-11
 

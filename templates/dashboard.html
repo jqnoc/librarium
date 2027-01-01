@@ -224,9 +224,19 @@ function toggleDashboardWordEdit(wordId) {
 <!-- ═══════════════════════════════════════════════════════════════════════ -->
 {% if daily_data %}
 <div class="dash-section">
-    <h2 class="dash-heading">
-        <span data-i18n="activity.heatmap">Reading Heatmap</span>
-        <span style="font-size: 0.75rem; color: var(--lb-text-light);" data-i18n="dash.last52Weeks">(last 52 weeks)</span>
+    <h2 class="dash-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+        <span>
+            <span data-i18n="activity.heatmap">Reading Heatmap</span>
+            <span style="font-size: 0.75rem; color: var(--lb-text-light);" data-i18n="dash.last52Weeks">(last 52 weeks)</span>
+        </span>
+        <span style="display: flex; gap: 0.75rem; font-size: 0.85rem; align-items: center;">
+            <label style="cursor: pointer; display: flex; align-items: center; gap: 0.35rem;">
+                <input type="radio" name="dashHeatmapMode" value="pages" checked> <span data-i18n="activity.pages">Pages</span>
+            </label>
+            <label style="cursor: pointer; display: flex; align-items: center; gap: 0.35rem;">
+                <input type="radio" name="dashHeatmapMode" value="time"> <span data-i18n="activity.time">Time</span>
+            </label>
+        </span>
     </h2>
     <div class="card">
         <div class="card-body">
@@ -279,9 +289,10 @@ function toggleDashboardWordEdit(wordId) {
                     <div class="dash-feed-date" data-date="{{ item.date }}">{{ item.date }}</div>
                     <div class="dash-bought-meta">
                         {# ── Build activity description ── #}
+                        {% set has_reading_activity = item.pages > 0 or item.seconds > 0 %}
                         {% set sec_started = item.started and (item.bought or item.borrowed or item.gift) %}
-                        {% set sec_read = item.pages > 0 and (item.started or item.bought or item.borrowed or item.gift) %}
-                        {% set sec_finished = item.finished and (item.pages > 0 or item.started or item.bought or item.borrowed or item.gift) %}
+                        {% set sec_read = has_reading_activity and (item.started or item.bought or item.borrowed or item.gift) %}
+                        {% set sec_finished = item.finished and (has_reading_activity or item.started or item.bought or item.borrowed or item.gift) %}
                         {% set sec_count = (1 if sec_started else 0) + (1 if sec_read else 0) + (1 if sec_finished else 0) %}
                         {% set ns = namespace(sec_idx=0) %}
                         {% set book_link %}<a href="{{ url_for('book_detail', book_id=item.book_id) }}" class="dash-activity-link">{{ item.book_name }}</a>{% endset %}
@@ -318,8 +329,18 @@ function toggleDashboardWordEdit(wordId) {
                         <span data-i18n="dash.of">of</span>
                         {{ book_link }}
                         {% if item.seconds %}
-                        ({% if item.seconds >= 3600 %}{{ item.seconds // 3600 }}h {% endif %}{{ (item.seconds % 3600) // 60 }}m)
+                        (<span class="dash-feed-time">{{ item.seconds | format_duration }}</span>)
                         {% endif %}
+                        {% elif item.seconds > 0 %}
+                        {% if item.book_format == 'audiobook' %}
+                        <span data-i18n="activity.listenedTo">Listened to</span>
+                        {{ book_link }}
+                        {% else %}
+                        <span data-i18n="dash.read">Read</span>
+                        {{ book_link }}
+                        {% endif %}
+                        <span data-i18n="activity.forDuration">for</span>
+                        <strong>{{ item.seconds | format_duration }}</strong>
                         {% elif item.finished %}
                         <span data-i18n="dash.actFinished">Finished</span>
                         {{ book_link }} 🎉
@@ -335,10 +356,19 @@ function toggleDashboardWordEdit(wordId) {
                         {% if sec_read %}
                         {% set ns.sec_idx = ns.sec_idx + 1 %}
                         {% if ns.sec_idx == sec_count %} <span data-i18n="dash.andConnector">and</span> {% else %},{% endif %}
+                        {% if item.pages > 0 %}
                         <span data-i18n="dash.actReadLower">read</span>
                         <strong>{{ item.pages }}</strong> <span data-i18n="activity.pagesLabel">pages</span>
                         {% if item.seconds %}
-                        ({% if item.seconds >= 3600 %}{{ item.seconds // 3600 }}h {% endif %}{{ (item.seconds % 3600) // 60 }}m)
+                        (<span class="dash-feed-time">{{ item.seconds | format_duration }}</span>)
+                        {% endif %}
+                        {% elif item.book_format == 'audiobook' %}
+                        <span data-i18n="activity.listenedFor">listened for</span>
+                        <strong>{{ item.seconds | format_duration }}</strong>
+                        {% else %}
+                        <span data-i18n="dash.actReadLower">read</span>
+                        <span data-i18n="activity.forDuration">for</span>
+                        <strong>{{ item.seconds | format_duration }}</strong>
                         {% endif %}
                         {% endif %}
 
@@ -857,7 +887,7 @@ dailyData.forEach(d => { dataByDate[d.date] = d; });
 // Streaks & Consistency
 // ═══════════════════════════════════════════════════════════════════════════
 (function() {
-    const readDates = new Set(dailyData.filter(d => d.pages > 0).map(d => d.date));
+    const readDates = new Set(dailyData.filter(d => d.pages > 0 || d.seconds > 0).map(d => d.date));
     const today = new Date(); today.setHours(0,0,0,0);
 
     // Current streak
@@ -879,7 +909,7 @@ dailyData.forEach(d => { dataByDate[d.date] = d; });
     let daysRead30 = 0;
     for (let i = 0; i < 30; i++) {
         const ds = dateStr(addDays(today, -i));
-        if (dataByDate[ds] && dataByDate[ds].pages > 0) daysRead30++;
+        if (dataByDate[ds] && (dataByDate[ds].pages > 0 || dataByDate[ds].seconds > 0)) daysRead30++;
     }
 
     var t = window.librariumI18n ? window.librariumI18n.t : function(k) { return k; };
@@ -925,72 +955,100 @@ dailyData.forEach(d => { dataByDate[d.date] = d; });
     const totalDays = Math.round((today - startDate) / 86400000) + 1;
     const numWeeks = Math.ceil(totalDays / 7);
 
-    const nonZero = [];
-    for (let i = 0; i < totalDays; i++) {
-        const ds = dateStr(addDays(startDate, i));
-        const d = dataByDate[ds];
-        if (d && d.pages > 0) nonZero.push(d.pages);
-    }
-    nonZero.sort((a,b) => a - b);
-    const q1 = nonZero[Math.floor(nonZero.length * 0.25)] || 1;
-    const q2 = nonZero[Math.floor(nonZero.length * 0.50)] || 1;
-    const q3 = nonZero[Math.floor(nonZero.length * 0.75)] || 1;
+    const modeStorageKey = 'librarium_dashboard_heatmap_mode';
+    let mode = localStorage.getItem(modeStorageKey) === 'time' ? 'time' : 'pages';
+    const modeInputs = document.querySelectorAll('input[name="dashHeatmapMode"]');
+    modeInputs.forEach(radio => {
+        radio.checked = radio.value === mode;
+        radio.addEventListener('change', function() {
+            if (!this.checked) return;
+            mode = this.value === 'time' ? 'time' : 'pages';
+            localStorage.setItem(modeStorageKey, mode);
+            renderHeatmap();
+        });
+    });
 
-    function getLevel(pages) {
-        if (pages <= 0) return 0;
-        if (pages <= q1) return 1;
-        if (pages <= q2) return 2;
-        if (pages <= q3) return 3;
-        return 4;
-    }
-
-    const hex = cssVar('--lb-chart-line');
-    let r = 255, g = 95, b = 0;
-    if (hex && hex.startsWith('#') && hex.length >= 7) {
-        r = parseInt(hex.slice(1,3), 16);
-        g = parseInt(hex.slice(3,5), 16);
-        b = parseInt(hex.slice(5,7), 16);
-    }
-    const colors = [
-        '#ebedf0',
-        `rgba(${r},${g},${b},0.25)`,
-        `rgba(${r},${g},${b},0.50)`,
-        `rgba(${r},${g},${b},0.75)`,
-        `rgba(${r},${g},${b},1.00)`,
-    ];
-
-    for (let i = 0; i <= 4; i++) {
-        const el = document.getElementById('dashHmL' + i);
-        if (el) el.style.background = colors[i];
+    function formatHeatmapTime(seconds) {
+        const hours = Math.floor(seconds / 3600);
+        const minutes = Math.floor((seconds % 3600) / 60);
+        const remainder = seconds % 60;
+        if (hours > 0) return hours + 'h ' + minutes + 'm';
+        if (minutes > 0) return minutes + 'm ' + remainder + 's';
+        return remainder + 's';
     }
 
-    let lastMonth = -1;
-    for (let week = 0; week < numWeeks; week++) {
-        const weekStart = addDays(startDate, week * 7);
-        if (weekStart.getMonth() !== lastMonth && weekStart <= today) {
-            lastMonth = weekStart.getMonth();
-            const label = document.createElement('span');
-            label.textContent = weekStart.toLocaleString('en', { month: 'short' });
-            label.style.position = 'absolute';
-            label.style.left = (week * 17) + 'px';
-            months.appendChild(label);
+    function renderHeatmap() {
+        grid.innerHTML = '';
+        months.innerHTML = '';
+
+        let maxValue = 0;
+        for (let i = 0; i < totalDays; i++) {
+            const ds = dateStr(addDays(startDate, i));
+            const data = dataByDate[ds];
+            const value = data ? Number(mode === 'time' ? data.seconds || 0 : data.pages || 0) : 0;
+            if (value > maxValue) maxValue = value;
         }
-        for (let dayOfWeek = 0; dayOfWeek < 7; dayOfWeek++) {
-            const cellDate = addDays(startDate, week * 7 + dayOfWeek);
-            const cell = document.createElement('div');
-            cell.className = 'heatmap-cell';
-            if (cellDate > today) {
-                cell.style.visibility = 'hidden';
-            } else {
-                const ds = dateStr(cellDate);
-                const data = dataByDate[ds];
-                const pages = data ? data.pages : 0;
-                cell.style.background = colors[getLevel(pages)];
-                cell.title = ds + ': ' + pages + ' page' + (pages !== 1 ? 's' : '');
+
+        const hex = cssVar('--lb-chart-line');
+        let r = 255, g = 95, b = 0;
+        if (hex && hex.startsWith('#') && hex.length >= 7) {
+            r = parseInt(hex.slice(1,3), 16);
+            g = parseInt(hex.slice(3,5), 16);
+            b = parseInt(hex.slice(5,7), 16);
+        }
+        function colorForIntensity(intensity) {
+            const alpha = 0.25 + 0.75 * Math.max(0, Math.min(intensity, 1));
+            return `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+        }
+        function colorForValue(value) {
+            if (value <= 0) return '#ebedf0';
+            return colorForIntensity(value / maxValue);
+        }
+        const colors = [
+            '#ebedf0',
+            colorForIntensity(0),
+            colorForIntensity(1 / 3),
+            colorForIntensity(2 / 3),
+            colorForIntensity(1),
+        ];
+
+        for (let i = 0; i <= 4; i++) {
+            const el = document.getElementById('dashHmL' + i);
+            if (el) el.style.background = colors[i];
+        }
+
+        let lastMonth = -1;
+        for (let week = 0; week < numWeeks; week++) {
+            const weekStart = addDays(startDate, week * 7);
+            if (weekStart.getMonth() !== lastMonth && weekStart <= today) {
+                lastMonth = weekStart.getMonth();
+                const label = document.createElement('span');
+                label.textContent = weekStart.toLocaleString('en', { month: 'short' });
+                label.style.position = 'absolute';
+                label.style.left = (week * 17) + 'px';
+                months.appendChild(label);
             }
-            grid.appendChild(cell);
+            for (let dayOfWeek = 0; dayOfWeek < 7; dayOfWeek++) {
+                const cellDate = addDays(startDate, week * 7 + dayOfWeek);
+                const cell = document.createElement('div');
+                cell.className = 'heatmap-cell';
+                if (cellDate > today) {
+                    cell.style.visibility = 'hidden';
+                } else {
+                    const ds = dateStr(cellDate);
+                    const data = dataByDate[ds];
+                    const value = data ? Number(mode === 'time' ? data.seconds || 0 : data.pages || 0) : 0;
+                    cell.style.background = colorForValue(value);
+                    cell.title = mode === 'time'
+                        ? ds + ': ' + formatHeatmapTime(value)
+                        : ds + ': ' + value + ' page' + (value !== 1 ? 's' : '');
+                }
+                grid.appendChild(cell);
+            }
         }
     }
+
+    renderHeatmap();
 })();
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -208,8 +208,11 @@ function renderSummary(days) {
     const data = getFilteredData(days);
     const totalPages   = data.reduce((s,d) => s + d.pages, 0);
     const totalSeconds = data.reduce((s,d) => s + d.seconds, 0);
-    const daysRead     = data.filter(d => d.pages > 0).length;
-    const avgPerDay    = daysRead > 0 ? (totalPages / daysRead).toFixed(1) : '0';
+    const activeDays   = data.filter(d => d.pages > 0 || d.seconds > 0).length;
+    const pageDays     = data.filter(d => d.pages > 0).length;
+    const timeDays     = data.filter(d => d.seconds > 0).length;
+    const avgPagesPerDay = pageDays > 0 ? (totalPages / pageDays).toFixed(1) : '0';
+    const avgTimePerDay = timeDays > 0 ? formatDuration(Math.round(totalSeconds / timeDays)) : '0s';
 
     document.getElementById('summaryRibbon').innerHTML = `
         <div class="card" style="flex:1; min-width:140px;">
@@ -227,15 +230,21 @@ function renderSummary(days) {
         <div class="card" style="flex:1; min-width:140px;">
             <div class="card-body" style="text-align:center;">
                 <div class="meta-label">📅 ${t('activity.activeDays')}</div>
-                <div style="font-size:1.6rem; font-weight:700; color:var(--lb-deep-orange);">${daysRead}</div>
+                <div style="font-size:1.6rem; font-weight:700; color:var(--lb-deep-orange);">${activeDays}</div>
                 <div style="font-size:0.75rem; color:var(--lb-text-light);">/ ${days}</div>
             </div>
         </div>
         <div class="card" style="flex:1; min-width:140px;">
             <div class="card-body" style="text-align:center;">
                 <div class="meta-label">📊 ${t('activity.avgPagesDay')}</div>
-                <div style="font-size:1.6rem; font-weight:700; color:var(--lb-deep-orange);">${avgPerDay}</div>
+                <div style="font-size:1.6rem; font-weight:700; color:var(--lb-deep-orange);">${avgPagesPerDay}</div>
                 <div style="font-size:0.75rem; color:var(--lb-text-light);">${t('activity.pagesLabel')}</div>
+            </div>
+        </div>
+        <div class="card" style="flex:1; min-width:140px;">
+            <div class="card-body" style="text-align:center;">
+                <div class="meta-label">⏱️ ${t('activity.avgTimeDay')}</div>
+                <div style="font-size:1.6rem; font-weight:700; color:var(--lb-deep-orange);">${avgTimePerDay}</div>
             </div>
         </div>`;
 }

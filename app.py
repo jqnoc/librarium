@@ -3667,17 +3667,18 @@ def _collect_activity_events(db, lf: str, lp: tuple, lf_b: str, lp_b: tuple,
     # Sessions
     for rs in db.execute(
         "SELECT s.date, COALESCE(SUM(s.pages), 0) AS pages, COALESCE(SUM(s.duration_seconds), 0) AS duration_seconds, "
-        "b.id AS book_id, b.name AS book_name, "
+        "b.id AS book_id, b.name AS book_name, b.format AS book_format, "
         "b.has_cover, b.cover_hash "
         "FROM sessions s JOIN books b ON b.id = s.book_id "
         f"WHERE s.date != '' AND {lf_b}{_dr('s.date')} "
-        "GROUP BY s.date, b.id, b.name, b.has_cover, b.cover_hash "
+        "GROUP BY s.date, b.id, b.name, b.format, b.has_cover, b.cover_hash "
         "ORDER BY s.date DESC, b.name COLLATE NOCASE",
         lp_b + _dp(),
     ).fetchall():
         _raw.append({"date": rs["date"], "type": "session", "pages": rs["pages"],
                       "seconds": rs["duration_seconds"], "book_id": rs["book_id"],
-                      "book_name": rs["book_name"], "has_cover": bool(rs["has_cover"]),
+                      "book_name": rs["book_name"], "book_format": rs["book_format"] or "paper",
+                      "has_cover": bool(rs["has_cover"]),
                       "cover_hash": rs["cover_hash"] or ""})
 
     # Periods
@@ -3732,6 +3733,7 @@ def _collect_activity_events(db, lf: str, lp: tuple, lf_b: str, lp_b: tuple,
                 "seconds": day_seconds.get(day_str, 0),
                 "book_id": rp["book_id"],
                 "book_name": rp["book_name"],
+                "book_format": rp["format"] or "paper",
                 "has_cover": bool(rp["has_cover"]),
                 "cover_hash": rp["cover_hash"] or "",
             })
@@ -3832,6 +3834,7 @@ def _collect_activity_events(db, lf: str, lp: tuple, lf_b: str, lp_b: tuple,
             _agg[key] = {
                 "date": ev["date"], "book_id": ev["book_id"],
                 "book_name": ev["book_name"],
+                "book_format": ev.get("book_format") or "paper",
                 "has_cover": ev["has_cover"], "cover_hash": ev["cover_hash"],
                 "pages": 0, "seconds": 0,
                 "started": False, "finished": False,
@@ -3839,6 +3842,8 @@ def _collect_activity_events(db, lf: str, lp: tuple, lf_b: str, lp_b: tuple,
                 "source_name": "", "purchase_price": "",
             }
         g = _agg[key]
+        if ev.get("book_format"):
+            g["book_format"] = ev["book_format"]
         t = ev["type"]
         if t in ("session", "period"):
             g["pages"] += ev.get("pages", 0) or 0
@@ -3919,6 +3924,7 @@ def _slugify(text: str) -> str:
     return re.sub(r"[-\s]+", "-", text).strip("-")
 
 
+@app.template_filter('format_duration')
 def _format_duration(seconds: int) -> str:
     """Convert seconds to human-readable format."""
     hours = seconds // 3600
@@ -6912,11 +6918,14 @@ def stats_year(year: str):
         if bid not in gantt_events:
             gantt_events[bid] = {
                 "pages": 0, "seconds": 0,
+                "book_format": ev.get("book_format") or "paper",
                 "started": False, "finished": False,
                 "bought": False, "borrowed": False, "gift": False,
                 "source_name": "", "purchase_price": "",
             }
         g = gantt_events[bid]
+        if ev.get("book_format"):
+            g["book_format"] = ev["book_format"]
         g["pages"] += ev.get("pages", 0) or 0
         g["seconds"] += ev.get("seconds", 0) or 0
         if ev.get("started"):

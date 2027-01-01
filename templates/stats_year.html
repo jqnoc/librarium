@@ -136,7 +136,7 @@
         <div class="dash-feed">
             {% for item in activity_items %}
             {% set act = item.activity %}
-            {% if act.pages or act.started or act.finished or act.bought or act.borrowed or act.gift %}
+            {% if act.pages or act.seconds or act.started or act.finished or act.bought or act.borrowed or act.gift %}
             <div class="dash-feed-item">
                 {% if item.has_cover %}
                 <a href="{{ url_for('book_detail', book_id=item.book_id) }}" class="dash-feed-thumb"><img src="{{ url_for('book_cover_thumb', book_id=item.book_id, v=item.cover_hash) }}" loading="lazy"></a>
@@ -147,6 +147,7 @@
                     <div class="dash-feed-text">
                         {# Build parts list #}
                         {% set parts = [] %}
+                        {% set book_link = '<a href="' ~ url_for('book_detail', book_id=item.book_id) ~ '"><strong>' ~ item.name ~ '</strong></a>' %}
                         {% if act.bought %}
                             {% if act.source_name and act.purchase_price %}
                                 {% if parts.append('<span data-i18n="dash.actBought">Bought</span> <a href="' ~ url_for('book_detail', book_id=item.book_id) ~ '"><strong>' ~ item.name ~ '</strong></a> <span data-i18n="dash.actAt">at</span> <strong>' ~ act.source_name ~ '</strong> <span class="dash-feed-time">(' ~ act.purchase_price ~ ')</span>') %}{% endif %}
@@ -170,15 +171,16 @@
                         {% elif act.pages > 0 %}
                             {% set time_fmt = '' %}
                             {% if act.seconds %}
-                                {% set hrs = act.seconds // 3600 %}
-                                {% set mins = (act.seconds % 3600) // 60 %}
-                                {% if hrs > 0 %}
-                                    {% set time_fmt = ' <span class="dash-feed-time">(' ~ hrs ~ 'h ' ~ mins ~ 'm)</span>' %}
-                                {% else %}
-                                    {% set time_fmt = ' <span class="dash-feed-time">(' ~ mins ~ 'm)</span>' %}
-                                {% endif %}
+                                {% set time_fmt = ' <span class="dash-feed-time">(' ~ (act.seconds | format_duration) ~ ')</span>' %}
                             {% endif %}
                             {% if parts.append('<span data-i18n="dash.read">Read</span> <strong>' ~ act.pages ~ '</strong> <span data-i18n="activity.pagesLabel">pages</span> <span data-i18n="dash.of">of</span> <a href="' ~ url_for('book_detail', book_id=item.book_id) ~ '"><strong>' ~ item.name ~ '</strong></a>' ~ time_fmt) %}{% endif %}
+                        {% elif act.seconds > 0 %}
+                            {% set duration = act.seconds | format_duration %}
+                            {% if act.book_format == 'audiobook' %}
+                                {% if parts.append('<span data-i18n="activity.listenedTo">Listened to</span> ' ~ book_link ~ ' <span data-i18n="activity.forDuration">for</span> <strong>' ~ duration ~ '</strong>') %}{% endif %}
+                            {% else %}
+                                {% if parts.append('<span data-i18n="dash.read">Read</span> ' ~ book_link ~ ' <span data-i18n="activity.forDuration">for</span> <strong>' ~ duration ~ '</strong>') %}{% endif %}
+                            {% endif %}
                         {% elif act.finished %}
                             {% if parts.append('<span data-i18n="dash.actFinished">Finished</span> <a href="' ~ url_for('book_detail', book_id=item.book_id) ~ '"><strong>' ~ item.name ~ '</strong></a> 🎉') %}{% endif %}
                         {% endif %}
@@ -186,20 +188,20 @@
                         {% if act.started and (act.bought or act.borrowed or act.gift) %}
                             {% if parts.append('<span data-i18n="dash.actStartedShort">started reading</span>') %}{% endif %}
                         {% endif %}
-                        {% if act.pages > 0 and (act.started or act.bought or act.borrowed or act.gift) %}
-                            {% set time_fmt2 = '' %}
-                            {% if act.seconds %}
-                                {% set hrs2 = act.seconds // 3600 %}
-                                {% set mins2 = (act.seconds % 3600) // 60 %}
-                                {% if hrs2 > 0 %}
-                                    {% set time_fmt2 = ' <span class="dash-feed-time">(' ~ hrs2 ~ 'h ' ~ mins2 ~ 'm)</span>' %}
-                                {% else %}
-                                    {% set time_fmt2 = ' <span class="dash-feed-time">(' ~ mins2 ~ 'm)</span>' %}
+                        {% if (act.pages > 0 or act.seconds > 0) and (act.started or act.bought or act.borrowed or act.gift) %}
+                            {% if act.pages > 0 %}
+                                {% set time_fmt2 = '' %}
+                                {% if act.seconds %}
+                                    {% set time_fmt2 = ' <span class="dash-feed-time">(' ~ (act.seconds | format_duration) ~ ')</span>' %}
                                 {% endif %}
+                                {% if parts.append('<span data-i18n="dash.actReadLower">read</span> <strong>' ~ act.pages ~ '</strong> <span data-i18n="activity.pagesLabel">pages</span>' ~ time_fmt2) %}{% endif %}
+                            {% elif act.book_format == 'audiobook' %}
+                                {% if parts.append('<span data-i18n="activity.listenedFor">listened for</span> <strong>' ~ (act.seconds | format_duration) ~ '</strong>') %}{% endif %}
+                            {% else %}
+                                {% if parts.append('<span data-i18n="dash.actReadLower">read</span> <span data-i18n="activity.forDuration">for</span> <strong>' ~ (act.seconds | format_duration) ~ '</strong>') %}{% endif %}
                             {% endif %}
-                            {% if parts.append('<span data-i18n="dash.actReadLower">read</span> <strong>' ~ act.pages ~ '</strong> <span data-i18n="activity.pagesLabel">pages</span>' ~ time_fmt2) %}{% endif %}
                         {% endif %}
-                        {% if act.finished and (act.pages > 0 or act.started or act.bought or act.borrowed or act.gift) %}
+                        {% if act.finished and (act.pages > 0 or act.seconds > 0 or act.started or act.bought or act.borrowed or act.gift) %}
                             {% if parts.append('<span data-i18n="dash.actFinishedShort">finished it</span> 🎉') %}{% endif %}
                         {% endif %}
                         {# Join with commas and "and" #}
