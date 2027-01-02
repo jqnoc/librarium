@@ -48,7 +48,7 @@ var libraryUrl = {{ url_for('index') | tojson }};
             var count = entry[1];
             var link = document.createElement('a');
             var ratio = maxCount === minCount ? 0.5 : (count - minCount) / (maxCount - minCount);
-            link.textContent = word;
+            link.textContent = word + ' (' + count + ')';
             link.href = libraryUrl + '?' + filterKey + '=' + encodeURIComponent(word);
             link.className = 'tag-cloud-pill';
             link.style.fontSize = (0.75 + ratio * 0.85) + 'rem';
