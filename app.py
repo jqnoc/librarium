@@ -5627,7 +5627,25 @@ def dashboard():
     yoy_time_diff = time_this_year - time_prev_ytd
 
     # ── Recent activity feed (comprehensive events) ──────────────────────
-    recent_activity = _collect_activity_events(db, lf, lp, lf_b, lp_b)[:50]
+    activity_events = _collect_activity_events(db, lf, lp, lf_b, lp_b)
+    recent_activity = activity_events[:50]
+    heatmap_books_by_date: dict[str, list[dict]] = {}
+    for event in activity_events:
+        event_date = event["date"]
+        if event_date > today_str:
+            continue
+        pages = event["pages"] or 0
+        seconds = event["seconds"] or 0
+        if not pages and not seconds:
+            continue
+        heatmap_books_by_date.setdefault(event_date, []).append({
+            "name": event["book_name"],
+            "pages": pages,
+            "seconds": seconds,
+        })
+    for books_for_day in heatmap_books_by_date.values():
+        books_for_day.sort(key=lambda book: book["name"].casefold())
+    del activity_events
 
     # ── Last books acquired (50 most recent owned / gifted / borrowed) ──
     last_books_acquired: list[dict] = []
@@ -5900,6 +5918,7 @@ def dashboard():
         reading_books=reading_books,
         # Daily data for JS (streaks, heatmap)
         daily_data=daily_data,
+        heatmap_books_by_date=heatmap_books_by_date,
         # This year
         current_year=current_year,
         books_finished_this_year=books_finished_this_year,

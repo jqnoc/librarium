@@ -220,16 +220,19 @@ function toggleDashboardWordEdit(wordId) {
 </div>
 
 <!-- ═══════════════════════════════════════════════════════════════════════ -->
-<!-- Activity Heatmap (compact, last 12 weeks)                              -->
+<!-- Reading Heatmap (selectable weeks)                                     -->
 <!-- ═══════════════════════════════════════════════════════════════════════ -->
 {% if daily_data %}
 <div class="dash-section">
     <h2 class="dash-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
         <span>
             <span data-i18n="activity.heatmap">Reading Heatmap</span>
-            <span style="font-size: 0.75rem; color: var(--lb-text-light);" data-i18n="dash.last52Weeks">(last 52 weeks)</span>
         </span>
-        <span style="display: flex; gap: 0.75rem; font-size: 0.85rem; align-items: center;">
+        <span style="display: flex; flex-wrap: wrap; gap: 0.75rem; font-size: 0.85rem; align-items: center;">
+            <label for="dashHeatmapWeeks" style="cursor: pointer; display: flex; align-items: center; gap: 0.35rem;">
+                <span data-i18n="dash.weeksToShow">Weeks</span>
+                <input type="number" id="dashHeatmapWeeks" class="form-control" min="1" value="104" step="1" style="box-sizing: border-box; width: 4.5rem; min-width: 4.5rem; padding: 0.3rem 0.35rem; font-size: 0.85rem;">
+            </label>
             <label style="cursor: pointer; display: flex; align-items: center; gap: 0.35rem;">
                 <input type="radio" name="dashHeatmapMode" value="pages" checked> <span data-i18n="activity.pages">Pages</span>
             </label>
@@ -694,6 +697,7 @@ function toggleDashboardWordEdit(wordId) {
 // Data from backend
 // ═══════════════════════════════════════════════════════════════════════════
 const dailyData     = {{ daily_data | tojson }};
+const heatmapBooksByDate = {{ heatmap_books_by_date | tojson }};
 const readingBooks  = {{ reading_books | tojson }};
 const formatCounts  = {{ format_counts | tojson }};
 const sourceCounts  = {{ source_counts | tojson }};
@@ -938,22 +942,47 @@ dailyData.forEach(d => { dataByDate[d.date] = d; });
 })();
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Compact Heatmap (last 52 weeks)
+// Reading Heatmap (selectable weeks)
 // ═══════════════════════════════════════════════════════════════════════════
 (function() {
     const grid   = document.getElementById('dashHeatmapGrid');
     const months = document.getElementById('dashHeatmapMonths');
-    if (!grid || !months) return;
+    const weeksInput = document.getElementById('dashHeatmapWeeks');
+    if (!grid || !months || !weeksInput) return;
     grid.innerHTML = '';
     months.innerHTML = '';
 
     const today = new Date(); today.setHours(0,0,0,0);
-    const dow = today.getDay();
-    const thisMonday = addDays(today, dow === 0 ? -6 : -(dow - 1));
-    const WEEKS = 52;
-    const startDate = addDays(thisMonday, -(WEEKS - 1) * 7);
-    const totalDays = Math.round((today - startDate) / 86400000) + 1;
-    const numWeeks = Math.ceil(totalDays / 7);
+    const todayStr = dateStr(today);
+    const todayDayOfWeek = today.getDay();
+    const thisMonday = addDays(today, todayDayOfWeek === 0 ? -6 : -(todayDayOfWeek - 1));
+    let firstActivityDate = today;
+    for (const day of dailyData) {
+        if (day.date > todayStr) break;
+        const candidate = parseDate(day.date);
+        if (!Number.isNaN(candidate.getTime()) && dateStr(candidate) === day.date) {
+            firstActivityDate = candidate;
+            break;
+        }
+    }
+    const firstActivityDayOfWeek = firstActivityDate.getDay();
+    const firstActivityMonday = addDays(
+        firstActivityDate,
+        firstActivityDayOfWeek === 0 ? -6 : -(firstActivityDayOfWeek - 1)
+    );
+    const maxWeeks = Math.max(
+        1,
+        Math.round((thisMonday - firstActivityMonday) / 86400000 / 7) + 1
+    );
+    const weeksStorageKey = 'librarium_dashboard_heatmap_weeks';
+    const storedWeeks = Number.parseInt(localStorage.getItem(weeksStorageKey), 10);
+    const defaultWeeks = Math.min(104, maxWeeks);
+    let weeks = Number.isFinite(storedWeeks) ? storedWeeks : defaultWeeks;
+    weeks = Math.max(1, Math.min(weeks, maxWeeks));
+    weeksInput.min = '1';
+    weeksInput.max = String(maxWeeks);
+    weeksInput.step = '1';
+    weeksInput.value = String(weeks);
 
     const modeStorageKey = 'librarium_dashboard_heatmap_mode';
     let mode = localStorage.getItem(modeStorageKey) === 'time' ? 'time' : 'pages';
@@ -968,6 +997,18 @@ dailyData.forEach(d => { dataByDate[d.date] = d; });
         });
     });
 
+    weeksInput.addEventListener('change', function() {
+        const requestedWeeks = Number(this.value);
+        if (!Number.isFinite(requestedWeeks)) {
+            this.value = String(weeks);
+            return;
+        }
+        weeks = Math.max(1, Math.min(maxWeeks, Math.round(requestedWeeks)));
+        this.value = String(weeks);
+        localStorage.setItem(weeksStorageKey, String(weeks));
+        renderHeatmap();
+    });
+
     function formatHeatmapTime(seconds) {
         const hours = Math.floor(seconds / 3600);
         const minutes = Math.floor((seconds % 3600) / 60);
@@ -977,9 +1018,19 @@ dailyData.forEach(d => { dataByDate[d.date] = d; });
         return remainder + 's';
     }
 
+    function formatHeatmapValue(value) {
+        return mode === 'time'
+            ? formatHeatmapTime(value)
+            : value + ' page' + (value !== 1 ? 's' : '');
+    }
+
     function renderHeatmap() {
         grid.innerHTML = '';
         months.innerHTML = '';
+
+        const startDate = addDays(thisMonday, -(weeks - 1) * 7);
+        const totalDays = Math.round((today - startDate) / 86400000) + 1;
+        const numWeeks = weeks;
 
         let maxValue = 0;
         for (let i = 0; i < totalDays; i++) {
@@ -1046,9 +1097,11 @@ dailyData.forEach(d => { dataByDate[d.date] = d; });
                     const data = dataByDate[ds];
                     const value = data ? Number(mode === 'time' ? data.seconds || 0 : data.pages || 0) : 0;
                     cell.style.background = colorForValue(value);
-                    cell.title = mode === 'time'
-                        ? ds + ': ' + formatHeatmapTime(value)
-                        : ds + ': ' + value + ' page' + (value !== 1 ? 's' : '');
+                    const bookLines = (heatmapBooksByDate[ds] || []).map(book => {
+                        const bookValue = Number(mode === 'time' ? book.seconds || 0 : book.pages || 0);
+                        return book.name + ': ' + formatHeatmapValue(bookValue);
+                    });
+                    cell.title = [ds + ': ' + formatHeatmapValue(value), ...bookLines].join('\n');
                 }
                 grid.appendChild(cell);
             }

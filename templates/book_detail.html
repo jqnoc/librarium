@@ -59,7 +59,7 @@
     <label for="{{ manager_id }}-files" data-i18n="book.characterPortraitAdd">Add portraits</label>
     <input type="file" id="{{ manager_id }}-files" name="portraits" class="form-control" accept="image/*" multiple data-character-portrait-files>
     <div class="character-portrait-manager-list" data-new-portrait-list></div>
-    <span class="character-portrait-hint" data-i18n="book.characterPortraitManagerHint">Choose 4:5 images, add a caption to each, and star the portrait for the character card.</span>
+    <span class="character-portrait-hint" data-i18n="book.characterPortraitManagerHint">Choose portrait images in an 825:1120 ratio, add a caption to each, and star the portrait for the character card.</span>
 </div>
 {% endmacro %}
 
@@ -2695,42 +2695,46 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
              data-i18n-aria-label="book.characterPortraitGallery" data-character-portrait-gallery>
             {% for portrait in character.portraits %}
             <div class="character-detail-modal-portrait" data-character-portrait-slide{% if not loop.first %} hidden{% endif %}>
-                <img src="{{ url_for('character_portrait_image', portrait_id=portrait.id, v=portrait.portrait_hash) }}" alt="{{ character.name }}">
+                <div class="character-detail-modal-image">
+                    <img src="{{ url_for('character_portrait_image', portrait_id=portrait.id, v=portrait.portrait_hash) }}" alt="{{ character.name }}">
+                    <button type="button" class="character-portrait-featured"
+                            data-character-primary-button
+                            data-character-id="{{ character.id }}"
+                            data-portrait-id="{{ portrait.id }}"
+                            data-primary-url="{{ url_for('set_character_primary_portrait', book_id=book_id, cid=character.id, portrait_id=portrait.id) }}"
+                            data-thumbnail-url="{{ url_for('character_portrait_thumb', character_id=character.id, v=portrait.portrait_hash) }}"
+                            aria-pressed="{{ 'true' if portrait.is_primary else 'false' }}"
+                            title="Use on character card" data-i18n-title="book.characterPortraitCard"
+                            aria-label="Use on character card" data-i18n-aria-label="book.characterPortraitCard">
+                        <span aria-hidden="true">&#9733;</span>
+                    </button>
+                    <a href="{{ url_for('download_character_portrait_image', portrait_id=portrait.id) }}"
+                       class="character-portrait-download" download
+                       title="Download portrait" data-i18n-title="book.characterPortraitDownload"
+                       aria-label="Download portrait" data-i18n-aria-label="book.characterPortraitDownload">
+                        <span aria-hidden="true">&#8681;</span>
+                    </a>
+                    {% if character.portraits | length > 1 %}
+                    <button type="button" class="character-portrait-nav character-portrait-previous"
+                            onclick="window.stepCharacterPortrait(this, -1)"
+                            title="Previous portrait" data-i18n-title="book.characterPortraitPrevious"
+                            aria-label="Previous portrait" data-i18n-aria-label="book.characterPortraitPrevious">
+                        <span aria-hidden="true">&#10094;</span>
+                    </button>
+                    <button type="button" class="character-portrait-nav character-portrait-next"
+                            onclick="window.stepCharacterPortrait(this, 1)"
+                            title="Next portrait" data-i18n-title="book.characterPortraitNext"
+                            aria-label="Next portrait" data-i18n-aria-label="book.characterPortraitNext">
+                        <span aria-hidden="true">&#10095;</span>
+                    </button>
+                    {% endif %}
+                </div>
                 {% if portrait.caption %}
                 <div class="character-portrait-caption">{{ portrait.caption }}</div>
                 {% endif %}
-                <button type="button" class="character-portrait-featured"
-                        data-character-primary-button
-                        data-character-id="{{ character.id }}"
-                        data-portrait-id="{{ portrait.id }}"
-                        data-primary-url="{{ url_for('set_character_primary_portrait', book_id=book_id, cid=character.id, portrait_id=portrait.id) }}"
-                        data-thumbnail-url="{{ url_for('character_portrait_thumb', character_id=character.id, v=portrait.portrait_hash) }}"
-                        aria-pressed="{{ 'true' if portrait.is_primary else 'false' }}"
-                        title="Use on character card" data-i18n-title="book.characterPortraitCard"
-                        aria-label="Use on character card" data-i18n-aria-label="book.characterPortraitCard">
-                    <span aria-hidden="true">&#9733;</span>
-                </button>
-                <a href="{{ url_for('download_character_portrait_image', portrait_id=portrait.id) }}"
-                   class="character-portrait-download" download
-                   title="Download portrait" data-i18n-title="book.characterPortraitDownload"
-                   aria-label="Download portrait" data-i18n-aria-label="book.characterPortraitDownload">
-                    <span aria-hidden="true">&#8681;</span>
-                </a>
             </div>
             {% endfor %}
             {% if character.portraits | length > 1 %}
-            <button type="button" class="character-portrait-nav character-portrait-previous"
-                    onclick="window.stepCharacterPortrait(this, -1)"
-                    title="Previous portrait" data-i18n-title="book.characterPortraitPrevious"
-                    aria-label="Previous portrait" data-i18n-aria-label="book.characterPortraitPrevious">
-                <span aria-hidden="true">&#10094;</span>
-            </button>
-            <button type="button" class="character-portrait-nav character-portrait-next"
-                    onclick="window.stepCharacterPortrait(this, 1)"
-                    title="Next portrait" data-i18n-title="book.characterPortraitNext"
-                    aria-label="Next portrait" data-i18n-aria-label="book.characterPortraitNext">
-                <span aria-hidden="true">&#10095;</span>
-            </button>
             <span class="character-portrait-position" data-character-portrait-position aria-live="polite">1 / {{ character.portraits | length }}</span>
             {% endif %}
             <span class="character-portrait-primary-status" data-character-primary-status role="status" aria-live="polite"></span>
@@ -2816,6 +2820,8 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
     var activeCharacterTrigger = null;
     var activeCharacterEditModal = null;
     var activeCharacterEditTrigger = null;
+    var characterModalFitFrame = null;
+    var characterModalContentObserver = null;
 
     function cards() {
         return Array.from(list.querySelectorAll('[data-character-id]'));
@@ -2833,6 +2839,77 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
         return Boolean(target && target.closest && target.closest(
             '.annotation-actions, .character-edit-modal, button, form, input, textarea, select, a'
         ));
+    }
+
+    function fitCharacterDetailModalWidth(modalContent) {
+        if (!modalContent || !modalContent.classList.contains('has-portrait')) return;
+        modalContent.style.width = '';
+        if (window.matchMedia('(max-width: 1280px)').matches) return;
+
+        var previousOverflowY = modalContent.style.overflowY;
+        // Keep scrollbar appearance from changing the text width during measurement.
+        modalContent.style.overflowY = 'hidden';
+        try {
+            var maxWidth = modalContent.getBoundingClientRect().width;
+            var minWidth = parseFloat(window.getComputedStyle(modalContent).minWidth);
+            if (!maxWidth || !Number.isFinite(minWidth) || maxWidth <= minWidth
+                || modalContent.scrollHeight > modalContent.clientHeight) return;
+
+            var low = Math.ceil(minWidth);
+            var high = Math.floor(maxWidth);
+            var fittedWidth = high;
+            while (low <= high) {
+                var candidateWidth = Math.floor((low + high) / 2);
+                modalContent.style.width = candidateWidth + 'px';
+                if (modalContent.scrollHeight <= modalContent.clientHeight) {
+                    fittedWidth = candidateWidth;
+                    high = candidateWidth - 1;
+                } else {
+                    low = candidateWidth + 1;
+                }
+            }
+            modalContent.style.width = fittedWidth + 'px';
+        } finally {
+            modalContent.style.overflowY = previousOverflowY;
+        }
+    }
+
+    function scheduleCharacterDetailModalFit() {
+        if (!activeCharacterModal) return;
+        if (characterModalFitFrame !== null) cancelAnimationFrame(characterModalFitFrame);
+        characterModalFitFrame = requestAnimationFrame(function () {
+            characterModalFitFrame = null;
+            if (!activeCharacterModal) return;
+            fitCharacterDetailModalWidth(
+                activeCharacterModal.querySelector('.character-detail-modal-box')
+            );
+        });
+    }
+
+    function stopObservingCharacterDetailContent() {
+        if (!characterModalContentObserver) return;
+        characterModalContentObserver.disconnect();
+        characterModalContentObserver = null;
+    }
+
+    function observeCharacterDetailContent(modalContent) {
+        stopObservingCharacterDetailContent();
+        if (!modalContent || !window.ResizeObserver) return;
+        characterModalContentObserver = new window.ResizeObserver(scheduleCharacterDetailModalFit);
+        modalContent.querySelectorAll(
+            '.character-detail-modal-title, .character-detail-modal-badges, ' +
+            '.character-detail-modal-field, .character-portrait-caption'
+        ).forEach(function (element) {
+            characterModalContentObserver.observe(element);
+        });
+    }
+
+    window.addEventListener('resize', scheduleCharacterDetailModalFit);
+    if (document.fonts) {
+        document.fonts.ready.then(scheduleCharacterDetailModalFit);
+        if (document.fonts.addEventListener) {
+            document.fonts.addEventListener('loadingdone', scheduleCharacterDetailModalFit);
+        }
     }
 
     window.openCharacterModal = function (modalId, trigger) {
@@ -2858,6 +2935,8 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
         document.body.classList.add('character-detail-modal-open');
         var modalContent = modal.querySelector('.character-detail-modal-box');
         if (modalContent) modalContent.focus();
+        observeCharacterDetailContent(modalContent);
+        scheduleCharacterDetailModalFit();
     };
 
     window.closeCharacterModal = function (modalId) {
@@ -2866,6 +2945,7 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
         modal.classList.remove('active');
         modal.setAttribute('aria-hidden', 'true');
         if (activeCharacterModal === modal) {
+            stopObservingCharacterDetailContent();
             if (activeCharacterTrigger) {
                 activeCharacterTrigger.setAttribute('aria-expanded', 'false');
                 activeCharacterTrigger.focus();
@@ -2883,6 +2963,7 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
             activeCharacterModal.classList.remove('active');
             activeCharacterModal.setAttribute('aria-hidden', 'true');
             if (activeCharacterTrigger) activeCharacterTrigger.setAttribute('aria-expanded', 'false');
+            stopObservingCharacterDetailContent();
             activeCharacterModal = null;
             activeCharacterTrigger = null;
         }
@@ -2934,6 +3015,7 @@ document.addEventListener('DOMContentLoaded', recalcAverage);
         });
         var position = gallery.querySelector('[data-character-portrait-position]');
         if (position) position.textContent = (nextIndex + 1) + ' / ' + slides.length;
+        scheduleCharacterDetailModalFit();
     };
 
     function savePrimaryPortrait(button) {
